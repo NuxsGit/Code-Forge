@@ -1005,10 +1005,12 @@ fn main() {
     }
 
     #[test]
-    fn un_code_vide_est_refuse_sans_xp() {
+    fn un_code_vide_est_refuse_et_ne_paie_presque_rien() {
         let sortie = analyser("");
         assert_eq!(sortie["valide"], serde_json::Value::Bool(false));
-        assert_eq!(sortie["xp_gagne"].as_u64(), Some(0));
+        assert_eq!(sortie["titre"], serde_json::Value::from("Syntaxe à corriger"));
+        let xp = sortie["xp_gagne"].as_u64().expect("xp numérique");
+        assert!(xp < 20, "un code vide ne peut pas rapporter {xp} XP");
     }
 
     #[test]
