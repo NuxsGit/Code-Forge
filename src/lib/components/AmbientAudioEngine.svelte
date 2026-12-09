@@ -554,6 +554,7 @@
       window.clearInterval(timer);
       timer = null;
     }
+    tirageGeneratif.set(null);
     if (arreterPiste) {
       arreterPiste();
       arreterPiste = null;
