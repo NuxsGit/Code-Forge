@@ -3,30 +3,37 @@
   import gsap from 'gsap';
   import { ScrollTrigger } from 'gsap/ScrollTrigger';
   import MemorySchematic from '$lib/components/MemorySchematic.svelte';
-  import type { Chapter } from '$lib/types/course';
+  import type { Lecon } from '$lib/types/course';
 
   if (browser) gsap.registerPlugin(ScrollTrigger);
 
-  let { chapter }: { chapter: Chapter } = $props();
+  let { lecon }: { lecon: Lecon } = $props();
 
   let conteneur: HTMLElement | null = $state(null);
   let lignesActives = $state('1-4');
   let etapeMemoire = $state(0);
 
-  function ligneActive(n: number): boolean {
+  let aMemoire = $derived(
+    lecon.sections.some(
+      (section) => typeof section.memoryStep === 'number' && (section.memoryStep ?? 0) > 0
+    )
+  );
+
+  function ligneActive(numero: number): boolean {
     return lignesActives.split(',').some((partie) => {
-      const p = partie.trim();
-      if (p.includes('-')) {
-        const [a, b] = p.split('-').map(Number);
-        return n >= a && n <= b;
+      const morceau = partie.trim();
+      if (morceau.includes('-')) {
+        const [debut, fin] = morceau.split('-').map(Number);
+        return numero >= debut && numero <= fin;
       }
-      return n === Number(p);
+      return numero === Number(morceau);
     });
   }
 
   function activer(bloc: HTMLElement): void {
     lignesActives = bloc.dataset.highlightLines ?? '1-4';
-    etapeMemoire = Number(bloc.dataset.memoryStep ?? 0);
+    const etape = bloc.dataset.memoryStep;
+    if (etape !== undefined) etapeMemoire = Number(etape);
   }
 
   $effect(() => {
@@ -35,13 +42,13 @@
     const ctx = gsap.context(() => {
       const blocs = conteneur?.querySelectorAll('.narrative-block') ?? [];
       blocs.forEach((bloc) => {
-        const el = bloc as HTMLElement;
+        const element = bloc as HTMLElement;
         ScrollTrigger.create({
-          trigger: el,
+          trigger: element,
           start: 'top 55%',
           end: 'bottom 45%',
-          onEnter: () => activer(el),
-          onEnterBack: () => activer(el)
+          onEnter: () => activer(element),
+          onEnterBack: () => activer(element)
         });
       });
 
@@ -68,24 +75,28 @@
 
       // Illumination des repères § I … § IV.
       const marqueurs = conteneur?.querySelectorAll('.ruler-marker') ?? [];
-      marqueurs.forEach((m) => {
-        const el = m as HTMLElement;
-        const cible = el.dataset.section ? document.getElementById(el.dataset.section) : null;
+      marqueurs.forEach((marqueur) => {
+        const element = marqueur as HTMLElement;
+        const cible = element.dataset.section
+          ? conteneur?.querySelector(`#${element.dataset.section}`)
+          : null;
         if (!cible) return;
         ScrollTrigger.create({
           trigger: cible,
           start: 'top 55%',
-          onEnter: () => el.classList.add('lit'),
-          onEnterBack: () => el.classList.add('lit'),
-          onLeaveBack: () => el.classList.remove('lit')
+          onEnter: () => element.classList.add('lit'),
+          onEnterBack: () => element.classList.add('lit'),
+          onLeaveBack: () => element.classList.remove('lit')
         });
       });
     }, conteneur);
     return () => ctx.revert();
   });
+
+  const riche = (texte: string): string[] => texte.split('`');
 </script>
 
-<section class="scrolly" bind:this={conteneur} aria-label="Scrollytelling du chapitre">
+<section class="scrolly" bind:this={conteneur} aria-label="Scrollytelling de la leçon">
   <div class="narrative">
     <div class="ruler" aria-hidden="true">
       <svg class="ruler-svg" viewBox="0 0 12 1000" preserveAspectRatio="none" focusable="false">
@@ -110,24 +121,28 @@
           vector-effect="non-scaling-stroke"
         />
       </svg>
-      {#each chapter.sections as section, i}
-        <span class="ruler-marker" data-section={section.id} style="top: {12 + i * 22}%">
+      {#each lecon.sections as section, i}
+        <span class="ruler-marker" data-section={section.id} style="top: {10 + i * 21}%">
           {section.numero}
         </span>
       {/each}
     </div>
 
-    {#each chapter.sections as section, i}
+    {#each lecon.sections as section, i}
       <article
         class="narrative-block"
         id={section.id}
         data-highlight-lines={section.highlightLines}
-        data-memory-step={section.memoryStep}
+        data-memory-step={section.memoryStep ?? ''}
       >
-        <span class="section-num">{section.numero} · {chapter.titre}</span>
+        <span class="section-num">{section.numero} · {lecon.titre}</span>
         <h3>{section.titre}</h3>
         {#each section.paragraphes as paragraphe, j}
-          <p class:lede={i === 0 && j === 0}>{paragraphe}</p>
+          <p class:lede={i === 0 && j === 0}>
+            {#each riche(paragraphe) as morceau, k}
+              {#if k % 2 === 1}<code class="inline-code">{morceau}</code>{:else}{morceau}{/if}
+            {/each}
+          </p>
         {/each}
       </article>
     {/each}
@@ -137,18 +152,20 @@
     <div class="plate-sticky">
       <div class="plate">
         <div class="plate-head">
-          <span class="plate-title">{chapter.codeTitle}</span>
-          <span>CHAP. {chapter.numero}</span>
+          <span class="plate-title">{lecon.codeTitle}</span>
+          <span>LEÇON {String(lecon.numero).padStart(2, '0')}</span>
         </div>
-        <div class="code-lines" role="img" aria-label="Planche de code du chapitre">
-          {#each chapter.codeLines as ligne, i}
+        <div class="code-lines" role="img" aria-label="Planche de code de la leçon">
+          {#each lecon.codeLines as ligne, i}
             <div class="code-line" class:active={ligneActive(i + 1)}>
-              <span class="ln">{i + 1}</span><span>{ligne}</span>
+              <span class="ln">{i + 1}</span><span>{ligne || ' '}</span>
             </div>
           {/each}
         </div>
       </div>
-      <MemorySchematic etape={etapeMemoire} />
+      {#if aMemoire}
+        <MemorySchematic etape={etapeMemoire} />
+      {/if}
     </div>
   </div>
 </section>

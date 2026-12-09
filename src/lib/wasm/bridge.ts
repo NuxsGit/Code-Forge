@@ -1,8 +1,10 @@
 import { browser } from '$app/environment';
 import { base } from '$app/paths';
 import type {
+  CritereResultat,
   EtatMemoire,
   EtapeTri,
+  ReglesExercice,
   ResultatAnalyse,
   ResultatRang
 } from '$lib/types/course';
@@ -22,7 +24,7 @@ import type {
 
 interface ModuleWasm {
   default: (input?: unknown) => Promise<unknown>;
-  analyser_code_apprenti: (code: string, exerciceId: string) => string;
+  analyser_code_apprenti: (code: string, leconNum: number, reglesJson: string) => string;
   simuler_tri_pas_a_pas: (taille: number, algorithme: string) => string;
   simuler_memoire_stack_heap: (etape: number) => string;
   calculer_rang_scribe: (xp: number) => string;
@@ -57,17 +59,20 @@ export async function wasmDisponible(): Promise<boolean> {
 
 export async function analyserCode(
   code: string,
-  exerciceId: string
+  leconNum: number,
+  regles: ReglesExercice
 ): Promise<ResultatAnalyse> {
   const wasm = await chargerWasm();
   if (wasm) {
     try {
-      return JSON.parse(wasm.analyser_code_apprenti(code, exerciceId)) as ResultatAnalyse;
+      return JSON.parse(
+        wasm.analyser_code_apprenti(code, leconNum, JSON.stringify(regles))
+      ) as ResultatAnalyse;
     } catch {
       // Repli silencieux vers le miroir JavaScript.
     }
   }
-  return analyserCodeJs(code, exerciceId);
+  return analyserCodeJs(code, leconNum, regles);
 }
 
 export async function simulerTri(
@@ -149,183 +154,168 @@ export function calculerRangLocal(xp: number): ResultatRang {
 // Miroir JavaScript des quatre fonctions Rust (repli de développement)
 // ---------------------------------------------------------------------------
 
-function compter(code: string, c: string): number {
+function compterCaractere(code: string, c: string): number {
   return code.split(c).length - 1;
 }
 
-function syntaxeDeBase(code: string): { ok: boolean; message: string } {
-  if (code.trim().length === 0) {
-    return { ok: false, message: "Le code est vide : écrivez au moins une instruction." };
-  }
-  const ao = compter(code, '{');
-  const af = compter(code, '}');
-  if (ao !== af) {
-    return {
-      ok: false,
-      message: `Accolades déséquilibrées : ${ao} ouvrante(s) contre ${af} fermante(s).`
-    };
-  }
-  const po = compter(code, '(');
-  const pf = compter(code, ')');
-  if (po !== pf) {
-    return {
-      ok: false,
-      message: `Parenthèses déséquilibrées : ${po} ouvrante(s) contre ${pf} fermante(s).`
-    };
-  }
-  const co = compter(code, '[');
-  const cf = compter(code, ']');
-  if (co !== cf) {
-    return {
-      ok: false,
-      message: `Crochets déséquilibrés : ${co} ouvrant(s) contre ${cf} fermant(s).`
-    };
-  }
-  if (compter(code, '"') % 2 !== 0) {
-    return {
-      ok: false,
-      message: 'Une chaîne de caractères semble ouverte sans guillemet fermant.'
-    };
-  }
-  return { ok: true, message: 'Syntaxe de base équilibrée.' };
-}
-
-function contientMot(code: string, mot: string): boolean {
-  const motif = new RegExp(`(^|[^A-Za-z0-9_])${mot}($|[^A-Za-z0-9_])`);
+/** Présence d'un mot entier (délimité par des caractères non alphanumériques). */
+function contientMotEntier(code: string, mot: string): boolean {
+  const motif = new RegExp(`(^|[^A-Za-z0-9_])${echapper(mot)}($|[^A-Za-z0-9_])`);
   return motif.test(code);
 }
 
-function analyserCodeJs(code: string, exerciceId: string): ResultatAnalyse {
-  const syntaxe = syntaxeDeBase(code);
-  const controles: Array<{ ok: boolean; libelle: string }> = [];
-  let conseilParDefaut =
-    "Relisez la consigne et comparez votre code à l'exemple corrigé du chapitre.";
+function echapper(motif: string): string {
+  return motif.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
-  switch (exerciceId) {
-    case 'chap1-vars': {
-      conseilParDefaut =
-        'Déclarez une variable mutable typée, par exemple : let mut compteur: i32 = 0;';
-      controles.push({ ok: contientMot(code, 'let'), libelle: 'mot-clé « let » présent' });
-      controles.push({
-        ok: contientMot(code, 'mut'),
-        libelle: 'mot-clé « mut » présent (mutabilité explicite)'
-      });
-      controles.push({
-        ok: code.includes(':'),
-        libelle: 'annotation de type présente (ex. : i32, String, f64)'
-      });
-      controles.push({ ok: code.includes('='), libelle: 'initialisation avec « = » présente' });
-      controles.push({
-        ok: code.includes(';'),
-        libelle: "point-virgule de fin d'instruction présent"
-      });
-      break;
+/** Miroir exact de `contient_motif` côté Rust. */
+function contientMotif(code: string, motif: string): boolean {
+  if (motif.length === 0) return true;
+  const alphanumerique = /^[A-Za-z0-9_]+$/.test(motif);
+  // Un motif qui commence par un chiffre désigne un fragment de littéral.
+  const commenceParChiffre = /^[0-9]/.test(motif);
+  return alphanumerique && !commenceParChiffre ? contientMotEntier(code, motif) : code.includes(motif);
+}
+
+function normaliserEspaces(texte: string): string {
+  return texte.split(/\s+/).filter((partie) => partie.length > 0).join(' ');
+}
+
+/** Miroir de `equilibre_delimiteurs` : renvoie un message d'erreur ou null. */
+function equilibreDelimiteurs(code: string): string | null {
+  const paires: Array<[string, string]> = [
+    ['{', '}'],
+    ['(', ')'],
+    ['[', ']']
+  ];
+  for (const [ouvrant, fermant] of paires) {
+    const ouverts = compterCaractere(code, ouvrant);
+    const fermes = compterCaractere(code, fermant);
+    if (ouverts !== fermes) {
+      return `délimiteurs ${ouvrant} / ${fermant} déséquilibrés (${ouverts} contre ${fermes})`;
     }
-    case 'chap2-loop': {
-      conseilParDefaut =
-        'Bouclez avec for ou while, filtrez avec if, et combinez vos conditions avec && ou ||.';
-      controles.push({
-        ok: contientMot(code, 'for') || contientMot(code, 'while'),
-        libelle: 'boucle « for » ou « while » présente'
+  }
+  if (compterCaractere(code, '"') % 2 !== 0) {
+    return 'chaîne de caractères ouverte sans guillemet fermant';
+  }
+  return null;
+}
+
+function titreErreurRegles(message: string): ResultatAnalyse {
+  return {
+    valide: false,
+    xp_gagne: 0,
+    titre: 'Règles illisibles',
+    diagnostic: message,
+    conseil: "Vérifiez la définition des règles de cet exercice.",
+    criteres: [{ ok: false, libelle: message }]
+  };
+}
+
+/** Miroir JavaScript de `analyser_code_apprenti` (moteur de règles). */
+function analyserCodeJs(
+  code: string,
+  leconNum: number,
+  regles: ReglesExercice
+): ResultatAnalyse {
+  if (!regles || !Array.isArray(regles.requis) || !Array.isArray(regles.interdits)) {
+    return titreErreurRegles('Leçon sans règles exploitables.');
+  }
+
+  const criteres: CritereResultat[] = [];
+  let syntaxeOk = true;
+
+  const lignesUtiles = code.split('\n').filter((ligne) => ligne.trim().length > 0).length;
+  const nonVide = code.trim().length > 0;
+  criteres.push({
+    ok: nonVide,
+    libelle: nonVide
+      ? `code présent (${lignesUtiles} ligne(s) utile(s))`
+      : 'le code est vide : écrivez au moins une instruction'
+  });
+  if (!nonVide) syntaxeOk = false;
+
+  if (regles.verifier_delimiteurs && nonVide) {
+    const erreur = equilibreDelimiteurs(code);
+    if (erreur === null) {
+      criteres.push({
+        ok: true,
+        libelle: 'délimiteurs équilibrés ({} () []) et chaînes fermées'
       });
-      controles.push({ ok: contientMot(code, 'if'), libelle: 'condition « if » présente' });
-      controles.push({
-        ok: code.includes('&&') || code.includes('||'),
-        libelle: 'opérateur logique « && » ou « || » présent'
-      });
-      controles.push({
-        ok:
-          code.includes('==') ||
-          code.includes('!=') ||
-          code.includes('<=') ||
-          code.includes('>=') ||
-          code.includes('<') ||
-          code.includes('>'),
-        libelle: 'comparaison (==, !=, <, >, <=, >=) présente'
-      });
-      controles.push({
-        ok:
-          contientMot(code, 'else') ||
-          contientMot(code, 'break') ||
-          contientMot(code, 'continue'),
-        libelle: 'branche « else », « break » ou « continue » présente'
-      });
-      break;
-    }
-    case 'chap3-array': {
-      conseilParDefaut =
-        'Créez un tableau contigu [1, 2, 3], empruntez-le avec & et parcourez-le avec .iter().';
-      controles.push({
-        ok: code.includes('[') && code.includes(']'),
-        libelle: 'crochets [ ] de tableau présents'
-      });
-      controles.push({ ok: code.includes('&'), libelle: 'emprunt de référence « & » présent' });
-      controles.push({
-        ok:
-          code.includes('.iter()') ||
-          code.includes('.len()') ||
-          code.includes('[0]') ||
-          code.includes('.get('),
-        libelle: 'accès par index, .iter() ou .len() présent'
-      });
-      controles.push({ ok: contientMot(code, 'let'), libelle: 'déclaration « let » présente' });
-      controles.push({
-        ok: code.includes(';'),
-        libelle: "point-virgule de fin d'instruction présent"
-      });
-      break;
-    }
-    case 'chap4-algo': {
-      conseilParDefaut =
-        'Définissez une fonction fn tri(...) qui parcourt le tableau et compare les éléments.';
-      controles.push({
-        ok: contientMot(code, 'fn'),
-        libelle: 'définition de fonction « fn » présente'
-      });
-      controles.push({
-        ok: code.includes('->') || contientMot(code, 'return'),
-        libelle: 'type de retour « -> » ou « return » présent'
-      });
-      controles.push({
-        ok: contientMot(code, 'for') || contientMot(code, 'while'),
-        libelle: 'boucle de parcours « for » ou « while » présente'
-      });
-      controles.push({ ok: contientMot(code, 'if'), libelle: 'condition « if » présente' });
-      controles.push({
-        ok:
-          code.includes('len()') ||
-          code.includes('swap') ||
-          code.includes('<') ||
-          code.includes('>'),
-        libelle: 'comparaison ou échange (len(), swap, <, >) présent'
-      });
-      break;
-    }
-    default: {
-      conseilParDefaut = "Exercice inconnu : vérifiez l'identifiant transmis par la page.";
-      controles.push({ ok: false, libelle: "identifiant d'exercice inconnu" });
-      break;
+    } else {
+      syntaxeOk = false;
+      criteres.push({ ok: false, libelle: erreur });
     }
   }
 
-  const reussis = controles.filter((c) => c.ok).length;
-  const valide = syntaxe.ok && reussis === controles.length && controles.length > 0;
+  if (regles.min_lignes > 1) {
+    const assez = lignesUtiles >= regles.min_lignes;
+    criteres.push({
+      ok: assez,
+      libelle: assez
+        ? `au moins ${regles.min_lignes} ligne(s) de code`
+        : `${lignesUtiles} ligne(s) utile(s) sur ${regles.min_lignes} attendue(s)`
+    });
+  }
+
+  if (regles.signature.trim().length > 0) {
+    const attendu = normaliserEspaces(regles.signature);
+    const present = normaliserEspaces(code).includes(attendu);
+    criteres.push({
+      ok: present,
+      libelle: present
+        ? `signature attendue « ${regles.signature} »`
+        : `signature manquante : « ${regles.signature} »`
+    });
+  }
+
+  for (const motif of regles.requis) {
+    const present = contientMotif(code, motif);
+    criteres.push({
+      ok: present,
+      libelle: present ? `« ${motif} » présent` : `« ${motif} » attendu`
+    });
+  }
+
+  for (const motif of regles.interdits) {
+    const present = contientMotif(code, motif);
+    criteres.push({
+      ok: !present,
+      libelle: present
+        ? `« ${motif} » est interdit dans cette leçon`
+        : `aucun recours à « ${motif} »`
+    });
+  }
+
+  const reussis = criteres.filter((critere) => critere.ok).length;
+  const total = Math.max(1, criteres.length);
+  const valide = syntaxeOk && reussis === criteres.length && criteres.length > 0;
+
+  const xpReference = regles.xp === 0 ? 100 : regles.xp;
   const xpGagne = valide
-    ? 100
-    : Math.min(90, reussis * 10 + (syntaxe.ok ? 10 : 0));
+    ? xpReference
+    : Math.min(
+        xpReference - 1,
+        Math.floor((reussis * xpReference * 6) / (total * 10))
+      );
+
   const titre = valide
-    ? 'Exercice validé par le moteur Rust'
-    : !syntaxe.ok
+    ? `Leçon ${String(leconNum).padStart(2, '0')} validée par le moteur Rust`
+    : !syntaxeOk
       ? 'Syntaxe à corriger'
-      : 'Analyse en cours — quelques points à ajuster';
-  const diagnostic = [
-    syntaxe.message,
-    ...controles.map((c) => `${c.ok ? '✓' : '✗'} ${c.libelle}`)
-  ].join(' · ');
+      : `Leçon ${String(leconNum).padStart(2, '0')} — ${reussis}/${total} critères satisfaits`;
+
+  const diagnostic = criteres
+    .map((critere) => `${critere.ok ? '✓' : '✗'} ${critere.libelle}`)
+    .join(' · ');
+
   const conseil = valide
-    ? 'Parfait : tous les critères pédagogiques sont remplis. Estampillez le chapitre pour consolider votre XP.'
-    : conseilParDefaut;
-  return { valide, xp_gagne: xpGagne, titre, diagnostic, conseil };
+    ? 'Tous les critères sont satisfaits : estampillez la leçon pour consolider votre XP.'
+    : regles.conseil.trim().length > 0
+      ? regles.conseil
+      : 'Reprenez les critères marqués ✗ un par un, puis validez à nouveau.';
+
+  return { valide, xp_gagne: xpGagne, titre, diagnostic, conseil, criteres };
 }
 
 function genererTableau(taille: number): number[] {
