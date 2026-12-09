@@ -67,8 +67,23 @@ jobs:
         env:
           NODE_ENV: production
 
+      # `enablement` exige un jeton autre que GITHUB_TOKEN : si le secret
+      # PAGES_TOKEN (PAT avec le scope « repo ») existe, l'action crée le site
+      # Pages au premier passage ; sinon, Pages doit être activé une fois à la
+      # main dans Settings → Pages → Source : « GitHub Actions ».
       - name: Configuration de GitHub Pages
+        id: pages
         uses: actions/configure-pages@v5
+        with:
+          token: ${{ secrets.PAGES_TOKEN || github.token }}
+          enablement: ${{ secrets.PAGES_TOKEN != '' }}
+        continue-on-error: true
+
+      - name: Contrôle de l'activation de GitHub Pages
+        if: steps.pages.outcome != 'success'
+        run: |
+          echo "::warning title=GitHub Pages inactif::Activez Pages (Settings → Pages → Source : GitHub Actions) ou ajoutez un secret PAGES_TOKEN disposant du scope « repo »."
+          echo "L'artefact statique est tout de même produit et téléversé ci-dessous."
 
       - name: Téléversement de l'artefact Pages
         uses: actions/upload-pages-artifact@v3
