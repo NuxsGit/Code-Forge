@@ -4,7 +4,7 @@
   import { analyserCode } from '$lib/wasm/bridge';
   import type { Exercice, ResultatAnalyse } from '$lib/types/course';
 
-  let { exercice }: { exercice: Exercice } = $props();
+  let { exercice, leconNum }: { exercice: Exercice; leconNum: number } = $props();
 
   let code = $state(untrack(() => exercice.codeInitial));
   let resultat = $state<ResultatAnalyse | null>(null);
@@ -17,12 +17,12 @@
     enCours = true;
     messageXp = '';
     try {
-      const r = await analyserCode(code, exercice.id);
-      resultat = r;
-      if (r.valide) {
-        const attribue = marquerExerciceValide(exercice.id, r.xp_gagne);
+      const reponse = await analyserCode(code, leconNum, exercice.regles);
+      resultat = reponse;
+      if (reponse.valide) {
+        const attribue = marquerExerciceValide(exercice.id, reponse.xp_gagne);
         messageXp = attribue
-          ? `+${r.xp_gagne} XP attribués par le moteur Rust.`
+          ? `+${reponse.xp_gagne} XP attribués par le moteur Rust.`
           : 'Exercice déjà validé : XP déjà perçus, bravo pour la révision.';
       }
     } finally {
@@ -39,11 +39,11 @@
 
 <div class="bench">
   <div class="bench-head">
-    <span class="bench-title">BANC D'ESSAI § MOTEUR RUST WASM</span>
-    <span>{exercice.id}</span>
+    <span class="bench-title">BANC D'ESSAI § MOTEUR DE RÈGLES RUST</span>
+    <span>{exercice.id} · {exercice.regles.xp} XP</span>
   </div>
   <div class="bench-body">
-    <h3 class="display-title" style="font-size: 1.5rem; margin-bottom: 0.5rem;">{exercice.titre}</h3>
+    <h3 class="display-title bench-title-lecon">{exercice.titre}</h3>
     <p class="bench-consigne">{exercice.consigne}</p>
 
     <label class="meta-mono" for="editeur-code">Votre code Rust</label>
@@ -52,7 +52,7 @@
       class="bench-textarea"
       bind:value={code}
       spellcheck="false"
-      rows="8"
+      rows="10"
       aria-label="Éditeur de code Rust"
     ></textarea>
 
@@ -62,7 +62,7 @@
       </button>
       <button type="button" class="btn-quiet" onclick={reinitialiser}>Réinitialiser le code</button>
       {#if dejaValide}
-        <span class="stamp-badge done">Exercice validé ✓</span>
+        <span class="stamp-badge done">Validé ✓</span>
       {/if}
     </div>
 
@@ -73,12 +73,23 @@
     </ul>
 
     {#if resultat}
-      <div class="result-card" class:ok={resultat.valide} class:ko={!resultat.valide} aria-live="polite">
+      <div
+        class="result-card"
+        class:ok={resultat.valide}
+        class:ko={!resultat.valide}
+        aria-live="polite"
+      >
         <p class="result-title">{resultat.titre}</p>
-        <p class="result-diag">{resultat.diagnostic}</p>
+        <ul class="criteria-list">
+          {#each resultat.criteres as critere}
+            <li class:ok={critere.ok} class:ko={!critere.ok}>
+              <span aria-hidden="true">{critere.ok ? '✓' : '✗'}</span> {critere.libelle}
+            </li>
+          {/each}
+        </ul>
         <p class="result-conseil">{resultat.conseil}</p>
         <p class="result-xp">
-          XP : {resultat.xp_gagne} / 100{#if messageXp} · {messageXp}{/if}
+          XP : {resultat.xp_gagne} / {exercice.regles.xp}{#if messageXp} · {messageXp}{/if}
         </p>
       </div>
     {/if}

@@ -1,75 +1,147 @@
 /**
- * Types stricts de F. Forge : chapitres, étapes de scrollytelling,
- * exercices et retours JSON du moteur Rust WebAssembly.
+ * Types stricts du cursus F. Forge.
+ *
+ * Le cursus complet compte 10 tomes (`VOL. I` à `VOL. X`) de 10 leçons,
+ * soit 100 leçons numérotées de 1 à 100. Chaque tome se termine par une
+ * épreuve d'atelier (leçon 10, 20, 30, … 100).
  */
 
-export interface SectionCours {
-  /** Identifiant unique de la section (ex. « s1 »). */
-  id: string;
-  /** Numéro éditorial (ex. « § I »). */
-  numero: string;
-  /** Titre de la section. */
-  titre: string;
-  /** Paragraphes narratifs du bloc de scrollytelling. */
-  paragraphes: string[];
-  /** Lignes de code à illuminer, ex. « 1-4 » ou « 3,5-7 ». */
-  highlightLines: string;
-  /** Étape du simulateur mémoire Rust (0 à 7). */
-  memoryStep: number;
-}
+export type Difficulte = 'Débutant' | 'Intermédiaire' | 'Avancé' | 'Expert' | 'Maîtrise';
 
-export interface Exercice {
-  /** Identifiant transmis au moteur Rust (ex. « chap1-vars »). */
-  id: string;
-  /** Titre de l'exercice. */
-  titre: string;
-  /** Consigne rédigée pour l'apprenti. */
-  consigne: string;
-  /** Code initial (volontairement incomplet) proposé dans l'éditeur. */
-  codeInitial: string;
-  /** Indices progressifs affichés sous l'éditeur. */
-  indices: string[];
-}
+/** Identifiants des quatre ambiances du chansonnier de l'atelier. */
+export type PisteAudioId = 'scriptorium' | 'fete' | 'foret' | 'donjon';
 
-export interface Chapter {
-  /** Slug de la route (ex. « fondations-memoire »). */
+/** Métadonnées d'une leçon, disponibles sans charger son contenu complet. */
+export interface LeconMeta {
   slug: string;
-  /** Numéro romain (ex. « I »). */
-  numero: string;
-  /** Numéro arabe (1 à 4). */
-  numeroArabe: number;
-  /** Titre du chapitre (ex. « Variables, Types & Mémoire »). */
+  /** Numéro absolu dans le cursus, de 1 à 100. */
+  numero: number;
+  /** Numéro du tome, de 1 à 10. */
+  tome: number;
+  /** Numéro romain du tome (`I` … `X`). */
+  tomeRomain: string;
+  tomeTitre: string;
+  /** Position dans le tome, de 1 à 10. */
+  numeroDansTome: number;
   titre: string;
-  /** Thème technique en italique (ex. « Stack & Heap »). */
-  theme: string;
-  /** Résumé d'une ligne pour le sommaire. */
+  sousTitre: string;
+  duree: string;
+  difficulte: Difficulte;
   resume: string;
-  /** Paragraphe d'accroche (lede) du chapitre. */
-  accroche: string;
-  /** Durée de lecture estimée (ex. « 12 min »). */
-  dureeLecture: string;
-  /** XP gagnés à l'estampille du chapitre. */
-  xp: number;
-  /** Titre de la planche de code (ex. « PLANCHE I § MÉMOIRE STACK & HEAP »). */
-  codeTitle: string;
-  /** Lignes de code de la planche technique. */
-  codeLines: string[];
-  /** Exercice interactif validé par le moteur Rust. */
-  exercice: Exercice;
-  /** Sections narratives du scrollytelling. */
-  sections: SectionCours[];
+  tags: string[];
+  /** Vrai pour les leçons 10, 20, … 100 : épreuve d'atelier. */
+  epreuve: boolean;
 }
 
-/** Retour JSON de `analyser_code_apprenti`. */
+/** Un tome et ses dix leçons. */
+export interface TomeMeta {
+  numero: number;
+  romain: string;
+  titre: string;
+  sousTitre: string;
+  description: string;
+  lecons: LeconMeta[];
+}
+
+/** Section narrative du scrollytelling. */
+export interface SectionLecon {
+  id: string;
+  numero: string;
+  titre: string;
+  paragraphes: string[];
+  /** Lignes de la planche à illuminer, ex. `1-4` ou `2,5-7`. */
+  highlightLines: string;
+  /** Étape du schéma mémoire Rust (0–7), si la leçon s'y prête. */
+  memoryStep?: number;
+}
+
+/** Clinique du compilateur : code faux, vrai diagnostic, correction. */
+export interface CliniqueCompilateur {
+  titre: string;
+  codeFaux: string;
+  erreur: string;
+  explication: string;
+  correction: string;
+}
+
+/** Règles déclaratives envoyées au moteur de règles Rust. */
+export interface ReglesExercice {
+  requis: string[];
+  interdits: string[];
+  signature: string;
+  min_lignes: number;
+  verifier_delimiteurs: boolean;
+  xp: number;
+  conseil: string;
+}
+
+/** Exercice vérifié par le moteur WASM. */
+export interface Exercice {
+  id: string;
+  titre: string;
+  consigne: string;
+  codeInitial: string;
+  indices: string[];
+  regles: ReglesExercice;
+}
+
+/** Contenu rédactionnel d'une leçon, sans ses métadonnées d'index. */
+export interface LeconContenu {
+  accroche: string;
+  objectifs: string[];
+  codeTitle: string;
+  codeLines: string[];
+  sections: SectionLecon[];
+  clinique: CliniqueCompilateur;
+  exercice: Exercice;
+}
+
+/** Contenu complet d'une leçon publiée : métadonnées + rédaction. */
+export interface Lecon extends LeconMeta, LeconContenu {}
+
+/** Un critère de validation renvoyé par le moteur Rust. */
+export interface CritereResultat {
+  ok: boolean;
+  libelle: string;
+}
+
+/** Retour de `analyser_code_apprenti`. */
 export interface ResultatAnalyse {
   valide: boolean;
   xp_gagne: number;
   titre: string;
   diagnostic: string;
   conseil: string;
+  criteres: CritereResultat[];
 }
 
-/** Une étape enregistrée de `simuler_tri_pas_a_pas`. */
+/** Bloc mémoire du schéma Stack / Heap. */
+export interface BlocMemoire {
+  nom: string;
+  adresse: string;
+  taille_octets: number;
+  type: string;
+  valeur: string;
+}
+
+export interface Pointeur {
+  de: string;
+  vers: string;
+}
+
+/** Retour de `simuler_memoire_stack_heap`. */
+export interface EtatMemoire {
+  etape: number;
+  titre: string;
+  description: string;
+  stack: BlocMemoire[];
+  heap: BlocMemoire[];
+  pointeurs: Pointeur[];
+}
+
+export type AlgorithmeTri = 'bubble' | 'insertion' | 'quick';
+
+/** Une étape de tri enregistrée par le moteur Rust. */
 export interface EtapeTri {
   tableau: number[];
   compares: number[];
@@ -80,32 +152,7 @@ export interface EtapeTri {
   explication: string;
 }
 
-/** Un bloc mémoire (Stack ou Heap) de `simuler_memoire_stack_heap`. */
-export interface BlocMemoire {
-  nom: string;
-  adresse: string;
-  taille_octets: number;
-  type: string;
-  valeur: string;
-}
-
-/** Un pointeur actif entre deux blocs mémoire. */
-export interface Pointeur {
-  de: string;
-  vers: string;
-}
-
-/** État complet de `simuler_memoire_stack_heap`. */
-export interface EtatMemoire {
-  etape: number;
-  titre: string;
-  description: string;
-  stack: BlocMemoire[];
-  heap: BlocMemoire[];
-  pointeurs: Pointeur[];
-}
-
-/** Retour JSON de `calculer_rang_scribe`. */
+/** Retour de `calculer_rang_scribe`. */
 export interface ResultatRang {
   rang: string;
   niveau: number;
@@ -117,5 +164,13 @@ export interface ResultatRang {
   xp_restant: number;
 }
 
-/** Algorithmes de tri supportés par le banc d'essai. */
-export type AlgorithmeTri = 'bubble' | 'insertion' | 'quick';
+/** Ambiance du chansonnier de l'atelier. */
+export interface PisteAudio {
+  id: PisteAudioId;
+  titre: string;
+  sousTitre: string;
+  humeur: string;
+  tonalite: string;
+  tempo: string;
+  description: string;
+}

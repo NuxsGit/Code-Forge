@@ -1,152 +1,600 @@
 <script lang="ts">
   import { browser } from '$app/environment';
   import { untrack } from 'svelte';
-  import { settings } from '$lib/stores/settings';
+  import type { PisteAudio, PisteAudioId } from '$lib/types/course';
+  import {
+    basculerAudio,
+    choisirPiste,
+    definirVolume,
+    settings
+  } from '$lib/stores/settings';
 
   /**
-   * Synthétiseur d'ambiance 100 % Web Audio API (aucun fichier externe).
-   * Bourdon grave en quinte (Ré2 / La2), notes de luth en Ré dorien,
-   * bruit brun de papier/âtre. Toujours OFF au chargement (autoplay).
+   * Chansonnier de l'atelier — synthèse 100 % Web Audio, aucun fichier audio.
+   *
+   * Quatre ambiances écrites note par note :
+   *  - Scriptorium : bourdon grave en quinte, luth dorien, bruit de papier.
+   *  - Fête au château : tabor, tambourin, vielle et mélodie dorienne rapide.
+   *  - Forêt de fantasie : nappe, harpe arpégée, cloches cristallines, vent.
+   *  - Donjon : bourdon dissonant, battements de cœur, cloches lointaines.
+   *
+   * Le lecteur démarre toujours coupé (politique autoplay), mémorise la piste
+   * et le volume, et se pilote depuis l'en-tête de gazette.
    */
 
-  const GAMME_DORIEN = [146.83, 164.81, 174.61, 196.0, 220.0, 246.94, 261.63, 293.66, 440.0];
+  const PISTES: PisteAudio[] = [
+    {
+      id: 'scriptorium',
+      titre: 'Scriptorium',
+      sousTitre: 'luth dorien & feu de cheminée',
+      humeur: 'Contemplatif',
+      tonalite: 'Ré dorien',
+      tempo: '♩ ≈ 40',
+      description:
+        'Deux oscillateurs accordés en quinte, un luth feutré qui marche lentement dans le mode dorien, un bruit brun de papier. L’ambiance de travail par défaut.'
+    },
+    {
+      id: 'fete',
+      titre: 'Fête au Château',
+      sousTitre: 'tabor, tambourin & vielle',
+      humeur: 'Festif',
+      tonalite: 'Ré dorien · 6/8',
+      tempo: '♩ ≈ 112',
+      description:
+        'Danse médiévale : grosse caisse sur les temps forts, tambourin en doubles croches, vielle en pédale et mélodie dorienne à danser. Le mode « banquet ».'
+    },
+    {
+      id: 'foret',
+      titre: 'Forêt de Fantasie',
+      sousTitre: 'harpe, nappe & cloches',
+      humeur: 'Fantasy',
+      tonalite: 'Ré majeur / si mineur',
+      tempo: '♩ ≈ 72',
+      description:
+        'Nappe de cuivres doux, harpe en arpèges de septièmes majeures, cloches cristallines et vent lointain. La bande-son des grandes traversées.'
+    },
+    {
+      id: 'donjon',
+      titre: 'Donjon',
+      sousTitre: 'bourdon dissonant & battements',
+      humeur: 'Dark fantasy',
+      tonalite: 'Ré mineur · seconde mineure',
+      tempo: '♩ ≈ 54',
+      description:
+        'Bourdon très grave frotté d’une seconde mineure, battements de cœur espacés, cloches de pierre. À réserver aux chapitres sur unsafe et les interblocages.'
+    }
+  ];
 
-  let ctx: AudioContext | null = null;
+  let ouvert = $state(false);
+  let panneau: HTMLElement | null = $state(null);
+  let graphe: AudioContext | null = null;
   let master: GainNode | null = null;
-  let delaySend: GainNode | null = null;
-  let intervalle: number | null = null;
-  let noteIndex = 3;
+  let reverb: GainNode | null = null;
+  let timer: number | null = null;
+  let pas = 0;
+  let prochaineDate = 0;
+  let pasDuree = 0.5;
+  let jouerPas: ((index: number, temps: number) => void) | null = null;
+  let arreterPiste: (() => void) | null = null;
 
-  function demarrer(): void {
-    if (!browser || ctx) return;
-    const AC =
-      window.AudioContext ??
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AC) return;
-    ctx = new AC();
-    void ctx.resume();
+  let pisteCourante = $derived(PISTES.find((piste) => piste.id === $settings.piste) ?? PISTES[0]);
 
-    master = ctx.createGain();
-    master.gain.value = $settings.volume * 0.6;
-    master.connect(ctx.destination);
+  // ---------------------------------------------------------------------------
+  // Briques de synthèse
+  // ---------------------------------------------------------------------------
 
-    // --- Bourdon harmonique grave : Ré2 (73.42 Hz) + La2 (110 Hz), passe-bas 220 Hz.
-    const passeBas = ctx.createBiquadFilter();
-    passeBas.type = 'lowpass';
-    passeBas.frequency.value = 220;
-    passeBas.connect(master);
+  function note(
+    contexte: AudioContext,
+    destination: AudioNode,
+    frequence: number,
+    temps: number,
+    duree: number,
+    forme: OscillatorType,
+    volume: number,
+    attaque = 0.01
+  ): void {
+    const oscillateur = contexte.createOscillator();
+    oscillateur.type = forme;
+    oscillateur.frequency.setValueAtTime(frequence, temps);
+    const enveloppe = contexte.createGain();
+    enveloppe.gain.setValueAtTime(0.0001, temps);
+    enveloppe.gain.exponentialRampToValueAtTime(volume, temps + attaque);
+    enveloppe.gain.exponentialRampToValueAtTime(0.0001, temps + duree);
+    oscillateur.connect(enveloppe);
+    enveloppe.connect(destination);
+    if (reverb) enveloppe.connect(reverb);
+    oscillateur.start(temps);
+    oscillateur.stop(temps + duree + 0.05);
+  }
 
-    const osc1 = ctx.createOscillator();
-    osc1.type = 'sine';
-    osc1.frequency.value = 73.42;
-    const gain1 = ctx.createGain();
-    gain1.gain.value = 0.05;
-    osc1.connect(gain1);
-    gain1.connect(passeBas);
-    osc1.start();
+  function bruit(
+    contexte: AudioContext,
+    destination: AudioNode,
+    temps: number,
+    duree: number,
+    volume: number,
+    frequence: number,
+    type: BiquadFilterType,
+    q = 1
+  ): void {
+    const longueur = Math.max(1, Math.floor(contexte.sampleRate * duree));
+    const tampon = contexte.createBuffer(1, longueur, contexte.sampleRate);
+    const donnees = tampon.getChannelData(0);
+    for (let i = 0; i < longueur; i += 1) {
+      donnees[i] = Math.random() * 2 - 1;
+    }
+    const source = contexte.createBufferSource();
+    source.buffer = tampon;
+    const filtre = contexte.createBiquadFilter();
+    filtre.type = type;
+    filtre.frequency.value = frequence;
+    filtre.Q.value = q;
+    const enveloppe = contexte.createGain();
+    enveloppe.gain.setValueAtTime(0.0001, temps);
+    enveloppe.gain.exponentialRampToValueAtTime(volume, temps + 0.004);
+    enveloppe.gain.exponentialRampToValueAtTime(0.0001, temps + duree);
+    source.connect(filtre);
+    filtre.connect(enveloppe);
+    enveloppe.connect(destination);
+    source.start(temps);
+    source.stop(temps + duree + 0.02);
+  }
 
-    const osc2 = ctx.createOscillator();
-    osc2.type = 'triangle';
-    osc2.frequency.value = 110.0;
-    const gain2 = ctx.createGain();
-    gain2.gain.value = 0.028;
-    osc2.connect(gain2);
-    gain2.connect(passeBas);
-    osc2.start();
+  function tambour(contexte: AudioContext, destination: AudioNode, temps: number, volume: number): void {
+    const oscillateur = contexte.createOscillator();
+    oscillateur.type = 'sine';
+    oscillateur.frequency.setValueAtTime(120, temps);
+    oscillateur.frequency.exponentialRampToValueAtTime(45, temps + 0.18);
+    const enveloppe = contexte.createGain();
+    enveloppe.gain.setValueAtTime(volume, temps);
+    enveloppe.gain.exponentialRampToValueAtTime(0.0001, temps + 0.32);
+    oscillateur.connect(enveloppe);
+    enveloppe.connect(destination);
+    oscillateur.start(temps);
+    oscillateur.stop(temps + 0.4);
+  }
 
-    // --- Délai stéréo léger pour les notes de luth.
-    const delai = ctx.createDelay(1.5);
-    delai.delayTime.value = 0.45;
-    const retour = ctx.createGain();
-    retour.gain.value = 0.32;
-    const filtreRetour = ctx.createBiquadFilter();
-    filtreRetour.type = 'lowpass';
-    filtreRetour.frequency.value = 1800;
-    delai.connect(filtreRetour);
-    filtreRetour.connect(retour);
-    retour.connect(delai);
-    delai.connect(master);
-    delaySend = ctx.createGain();
-    delaySend.gain.value = 0.5;
-    delaySend.connect(delai);
+  function cloche(
+    contexte: AudioContext,
+    destination: AudioNode,
+    frequence: number,
+    temps: number,
+    volume: number
+  ): void {
+    [1, 2.76, 5.4].forEach((partiel, index) => {
+      const oscillateur = contexte.createOscillator();
+      oscillateur.type = 'sine';
+      oscillateur.frequency.value = frequence * partiel;
+      const enveloppe = contexte.createGain();
+      const attenuation = volume / (index + 1.6);
+      enveloppe.gain.setValueAtTime(0.0001, temps);
+      enveloppe.gain.exponentialRampToValueAtTime(attenuation, temps + 0.01);
+      enveloppe.gain.exponentialRampToValueAtTime(0.0001, temps + 3.4 / (index + 1));
+      oscillateur.connect(enveloppe);
+      enveloppe.connect(destination);
+      if (reverb) enveloppe.connect(reverb);
+      oscillateur.start(temps);
+      oscillateur.stop(temps + 3.6);
+    });
+  }
 
-    // --- Bruit brun (papier / âtre) filtré en passe-bande très doux.
-    const duree = 2;
-    const tampon = ctx.createBuffer(1, ctx.sampleRate * duree, ctx.sampleRate);
+  function bruitContinu(
+    contexte: AudioContext,
+    destination: AudioNode,
+    volume: number,
+    frequence: number,
+    type: BiquadFilterType,
+    q = 0.7
+  ): () => void {
+    const duree = 3;
+    const tampon = contexte.createBuffer(1, contexte.sampleRate * duree, contexte.sampleRate);
     const donnees = tampon.getChannelData(0);
     let dernier = 0;
     for (let i = 0; i < donnees.length; i += 1) {
       const blanc = Math.random() * 2 - 1;
       dernier = (dernier + 0.02 * blanc) / 1.02;
-      donnees[i] = dernier * 3.5;
+      donnees[i] = dernier * 3.4;
     }
-    const sourceBruit = ctx.createBufferSource();
-    sourceBruit.buffer = tampon;
-    sourceBruit.loop = true;
-    const passeBande = ctx.createBiquadFilter();
-    passeBande.type = 'bandpass';
-    passeBande.frequency.value = 500;
-    passeBande.Q.value = 0.4;
-    const gainBruit = ctx.createGain();
-    gainBruit.gain.value = 0.018;
-    sourceBruit.connect(passeBande);
-    passeBande.connect(gainBruit);
-    gainBruit.connect(master);
-    sourceBruit.start();
+    const source = contexte.createBufferSource();
+    source.buffer = tampon;
+    source.loop = true;
+    const filtre = contexte.createBiquadFilter();
+    filtre.type = type;
+    filtre.frequency.value = frequence;
+    filtre.Q.value = q;
+    const gain = contexte.createGain();
+    gain.gain.value = 0;
+    gain.gain.linearRampToValueAtTime(volume, contexte.currentTime + 2.5);
+    source.connect(filtre);
+    filtre.connect(gain);
+    gain.connect(destination);
+    source.start();
+    return () => {
+      gain.gain.cancelScheduledValues(contexte.currentTime);
+      gain.gain.linearRampToValueAtTime(0, contexte.currentTime + 0.4);
+      source.stop(contexte.currentTime + 0.5);
+    };
+  }
 
-    // --- Séquenceur lent de notes en Ré dorien (marche aléatoire douce).
-    intervalle = window.setInterval(() => {
-      if (!ctx || !master) return;
-      const pas = Math.floor(Math.random() * 5) - 2;
-      noteIndex = Math.min(GAMME_DORIEN.length - 1, Math.max(0, noteIndex + pas));
-      const frequence = GAMME_DORIEN[noteIndex];
-      const maintenant = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      osc.type = 'triangle';
-      osc.frequency.value = frequence;
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0, maintenant);
-      gain.gain.linearRampToValueAtTime(0.11, maintenant + 0.03);
-      gain.gain.exponentialRampToValueAtTime(0.045, maintenant + 0.45);
-      gain.gain.exponentialRampToValueAtTime(0.0001, maintenant + 1.6);
-      osc.connect(gain);
-      // Panoramique léger : chaque note se place à gauche ou à droite du bourdon.
-      const pan = ctx.createStereoPanner();
-      pan.pan.value = Math.random() * 0.8 - 0.4;
-      gain.connect(pan);
-      pan.connect(master);
-      if (delaySend) gain.connect(delaySend);
-      osc.start(maintenant);
-      osc.stop(maintenant + 1.7);
-    }, 1500);
+  function bourdon(
+    contexte: AudioContext,
+    destination: AudioNode,
+    frequences: number[],
+    volume: number,
+    coupure: number
+  ): () => void {
+    const filtre = contexte.createBiquadFilter();
+    filtre.type = 'lowpass';
+    filtre.frequency.value = coupure;
+    const gain = contexte.createGain();
+    gain.gain.value = 0;
+    gain.gain.linearRampToValueAtTime(volume, contexte.currentTime + 2);
+    filtre.connect(gain);
+    gain.connect(destination);
+    const oscillateurs = frequences.map((frequence, index) => {
+      const oscillateur = contexte.createOscillator();
+      oscillateur.type = index % 2 === 0 ? 'sine' : 'triangle';
+      oscillateur.frequency.value = frequence;
+      oscillateur.connect(filtre);
+      oscillateur.start();
+      return oscillateur;
+    });
+    return () => {
+      gain.gain.cancelScheduledValues(contexte.currentTime);
+      gain.gain.linearRampToValueAtTime(0, contexte.currentTime + 0.4);
+      oscillateurs.forEach((oscillateur) => oscillateur.stop(contexte.currentTime + 0.5));
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Les quatre compositions
+  // ---------------------------------------------------------------------------
+
+  const DORIEN = [146.83, 164.81, 174.61, 196.0, 220.0, 246.94, 261.63, 293.66, 329.63, 349.23];
+
+  function composer(id: PisteAudioId): void {
+    if (!graphe || !master) return;
+    const contexte = graphe;
+    const sortie = master;
+    const arrets: Array<() => void> = [];
+
+    if (id === 'scriptorium') {
+      pasDuree = 1.9;
+      arrets.push(bourdon(contexte, sortie, [73.42, 110.0], 0.06, 220));
+      arrets.push(bruitContinu(contexte, sortie, 0.02, 480, 'bandpass', 0.5));
+      let index = 4;
+      jouerPas = (_pas, temps) => {
+        if (Math.random() < 0.72) {
+          index = Math.min(
+            DORIEN.length - 1,
+            Math.max(0, index + Math.floor(Math.random() * 5) - 2)
+          );
+          note(contexte, sortie, DORIEN[index], temps, 1.8, 'triangle', 0.09, 0.03);
+          if (Math.random() < 0.3) {
+            note(contexte, sortie, DORIEN[index] * 2, temps + 0.22, 1.2, 'sine', 0.03, 0.02);
+          }
+        }
+      };
+    }
+
+    if (id === 'fete') {
+      pasDuree = 60 / 112 / 2;
+      arrets.push(bourdon(contexte, sortie, [146.83, 220.0, 293.66], 0.035, 900));
+      const motif = [
+        [0, 4, 7, 4],
+        [2, 5, 9, 5],
+        [4, 7, 9, 7],
+        [2, 4, 5, 2]
+      ];
+      jouerPas = (index, temps) => {
+        const tempsFort = index % 8;
+        if (tempsFort === 0 || tempsFort === 3) {
+          tambour(contexte, sortie, temps, 0.16);
+          bruit(contexte, sortie, temps, 0.12, 0.05, 1800, 'highpass');
+        }
+        if (tempsFort === 2 || tempsFort === 6) {
+          bruit(contexte, sortie, temps, 0.07, 0.035, 3200, 'highpass');
+        }
+        if (index % 2 === 0) {
+          bruit(contexte, sortie, temps, 0.05, 0.012, 6000, 'highpass');
+        }
+        const mesure = Math.floor(index / 16) % motif.length;
+        const tempsMesure = index % 16;
+        if (tempsMesure % 2 === 0) {
+          const degre = motif[mesure][(tempsMesure / 2) % 4];
+          note(contexte, sortie, DORIEN[degre], temps, 0.34, 'sawtooth', 0.035, 0.01);
+          if (tempsMesure % 4 === 0) {
+            note(contexte, sortie, DORIEN[degre] * 2, temps, 0.22, 'square', 0.012, 0.01);
+          }
+        }
+      };
+    }
+
+    if (id === 'foret') {
+      pasDuree = 0.34;
+      arrets.push(bourdon(contexte, sortie, [73.42, 146.83, 220.0], 0.04, 1400));
+      arrets.push(bruitContinu(contexte, sortie, 0.014, 900, 'bandpass', 0.35));
+      const accords = [
+        [146.83, 185.0, 220.0, 277.18],
+        [123.47, 146.83, 185.0, 246.94],
+        [98.0, 123.47, 146.83, 196.0],
+        [110.0, 146.83, 185.0, 220.0]
+      ];
+      let arpege = 0;
+      jouerPas = (index, temps) => {
+        const accord = accords[Math.floor(index / 8) % accords.length];
+        const noteAccord = accord[arpege % accord.length];
+        note(contexte, sortie, noteAccord, temps, 1.1, 'triangle', 0.05, 0.02);
+        if (arpege % 4 === 0) {
+          note(contexte, sortie, noteAccord * 2, temps + 0.08, 0.9, 'sine', 0.02, 0.02);
+        }
+        arpege += 1;
+        if (index % 16 === 0) {
+          cloche(contexte, sortie, 587.33, temps, 0.035);
+        }
+        if (index % 24 === 12) {
+          cloche(contexte, sortie, 880.0, temps + 0.12, 0.02);
+        }
+      };
+    }
+
+    if (id === 'donjon') {
+      pasDuree = 1.15;
+      arrets.push(bourdon(contexte, sortie, [36.71, 73.42, 77.78], 0.07, 160));
+      arrets.push(bruitContinu(contexte, sortie, 0.02, 260, 'lowpass', 0.9));
+      jouerPas = (index, temps) => {
+        const cycle = index % 8;
+        if (cycle === 0 || cycle === 1) {
+          tambour(contexte, sortie, temps, 0.11);
+        }
+        if (cycle === 4) {
+          tambour(contexte, sortie, temps, 0.07);
+        }
+        if (cycle === 7 && Math.random() < 0.6) {
+          cloche(contexte, sortie, 110.0, temps, 0.03);
+        }
+        if (cycle === 3 && Math.random() < 0.35) {
+          bruit(contexte, sortie, temps, 0.6, 0.02, 300, 'bandpass', 0.6);
+        }
+      };
+    }
+
+    arreterPiste = () => arrets.forEach((arreter) => arreter());
+  }
+
+  // ---------------------------------------------------------------------------
+  // Moteur
+  // ---------------------------------------------------------------------------
+
+  function demarrer(): void {
+    if (!browser || graphe) return;
+    const AC =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AC) return;
+    graphe = new AC();
+    void graphe.resume();
+
+    const compresseur = graphe.createDynamicsCompressor();
+    compresseur.threshold.value = -18;
+    compresseur.ratio.value = 3;
+    compresseur.connect(graphe.destination);
+
+    master = graphe.createGain();
+    master.gain.value = $settings.volume * 0.7;
+    master.connect(compresseur);
+
+    // Réverbération : impulsion générée (bruit décroissant), aucun fichier.
+    const convolueur = graphe.createConvolver();
+    const duree = 2.8;
+    const impulsion = graphe.createBuffer(
+      2,
+      Math.floor(graphe.sampleRate * duree),
+      graphe.sampleRate
+    );
+    for (let canal = 0; canal < 2; canal += 1) {
+      const donnees = impulsion.getChannelData(canal);
+      for (let i = 0; i < donnees.length; i += 1) {
+        const decroissance = (1 - i / donnees.length) ** 2.6;
+        donnees[i] = (Math.random() * 2 - 1) * decroissance * 0.6;
+      }
+    }
+    convolueur.buffer = impulsion;
+    const gainReverb = graphe.createGain();
+    gainReverb.gain.value = 0.22;
+    reverb = graphe.createGain();
+    reverb.gain.value = 0.4;
+    reverb.connect(convolueur);
+    convolueur.connect(gainReverb);
+    gainReverb.connect(master);
+
+    pas = 0;
+    composer($settings.piste);
+    prochaineDate = graphe.currentTime + 0.15;
+    timer = window.setInterval(planifier, 25);
+  }
+
+  function planifier(): void {
+    if (!graphe || !jouerPas) return;
+    while (prochaineDate < graphe.currentTime + 0.25) {
+      jouerPas(pas, prochaineDate);
+      pas += 1;
+      prochaineDate += pasDuree;
+    }
   }
 
   function arreter(): void {
-    if (intervalle !== null) {
-      window.clearInterval(intervalle);
-      intervalle = null;
+    if (timer !== null) {
+      window.clearInterval(timer);
+      timer = null;
     }
-    if (ctx) {
-      void ctx.close();
-      ctx = null;
+    if (arreterPiste) {
+      arreterPiste();
+      arreterPiste = null;
+    }
+    jouerPas = null;
+    reverb = null;
+    if (graphe) {
+      void graphe.close();
+      graphe = null;
       master = null;
-      delaySend = null;
     }
+  }
+
+  function changerPiste(id: PisteAudioId): void {
+    choisirPiste(id);
   }
 
   $effect(() => {
     if (!browser) return;
-    // `untrack` : un changement de volume ne doit pas recréer le graphe audio.
     if ($settings.audioOn) untrack(() => demarrer());
     else arreter();
     return () => arreter();
   });
 
+  // Changement de piste : on reconstruit la composition sans couper le contexte.
   $effect(() => {
-    if (master && ctx) {
-      master.gain.setTargetAtTime($settings.volume * 0.6, ctx.currentTime, 0.05);
+    const id = $settings.piste;
+    if (!browser || !graphe || !$settings.audioOn) return;
+    untrack(() => {
+      if (arreterPiste) {
+        arreterPiste();
+        arreterPiste = null;
+      }
+      jouerPas = null;
+      pas = 0;
+      composer(id);
+      if (graphe) prochaineDate = graphe.currentTime + 0.06;
+    });
+  });
+
+  $effect(() => {
+    const volume = $settings.volume;
+    if (master && graphe) {
+      master.gain.setTargetAtTime(volume * 0.7, graphe.currentTime, 0.06);
     }
   });
+
+  // Fermeture du panneau au clic extérieur et à Échap.
+  $effect(() => {
+    if (!browser || !ouvert) return;
+    const surClic = (evenement: MouseEvent): void => {
+      const cible = evenement.target as Node | null;
+      const racine = panneau?.closest('.player');
+      if (racine && cible && !racine.contains(cible)) ouvert = false;
+    };
+    const surTouche = (evenement: KeyboardEvent): void => {
+      if (evenement.key === 'Escape') ouvert = false;
+    };
+    window.addEventListener('pointerdown', surClic);
+    window.addEventListener('keydown', surTouche);
+    return () => {
+      window.removeEventListener('pointerdown', surClic);
+      window.removeEventListener('keydown', surTouche);
+    };
+  });
+
+  function precedente(): void {
+    const index = PISTES.findIndex((piste) => piste.id === $settings.piste);
+    choisirPiste(PISTES[(index - 1 + PISTES.length) % PISTES.length].id);
+  }
+
+  function suivante(): void {
+    const index = PISTES.findIndex((piste) => piste.id === $settings.piste);
+    choisirPiste(PISTES[(index + 1) % PISTES.length].id);
+  }
 </script>
 
-<!-- Moteur silencieux : aucun rendu visuel. -->
+<div class="player">
+  <button
+    type="button"
+    class="btn-control"
+    aria-pressed={$settings.audioOn}
+    aria-expanded={ouvert}
+    onclick={() => {
+      if (!$settings.audioOn) {
+        ouvert = true;
+        basculerAudio();
+      } else {
+        basculerAudio();
+      }
+    }}
+    oncontextmenu={(evenement) => {
+      evenement.preventDefault();
+      ouvert = !ouvert;
+    }}
+    title="Chansonnier de l'atelier (clic droit : ouvrir le lecteur)"
+  >
+    <span class="wave-bars" class:on={$settings.audioOn} aria-hidden="true">
+      <span></span><span></span><span></span><span></span>
+    </span>
+    MUSIQUE : {$settings.audioOn ? 'ON' : 'OFF'}
+  </button>
+  <button
+    type="button"
+    class="btn-caret"
+    aria-label="Ouvrir le chansonnier"
+    aria-expanded={ouvert}
+    onclick={() => (ouvert = !ouvert)}
+  >
+    ▾
+  </button>
+
+  {#if ouvert}
+    <div class="player-panel" bind:this={panneau} role="dialog" aria-label="Chansonnier de l'atelier">
+      <header class="player-head">
+        <span class="meta-mono">CHANSONNIER DE L'ATELIER</span>
+        <span class="meta-mono">{$settings.audioOn ? 'EN LECTURE' : 'EN SILENCE'}</span>
+      </header>
+
+      <div class="player-tracks">
+        {#each PISTES as piste (piste.id)}
+          <button
+            type="button"
+            class="piste-row"
+            class:active={$settings.piste === piste.id}
+            onclick={() => changerPiste(piste.id)}
+          >
+            <span class="piste-icone" aria-hidden="true">
+              {$settings.piste === piste.id && $settings.audioOn ? '❙❙' : '▶'}
+            </span>
+            <span class="piste-titres">
+              <strong>{piste.titre}</strong>
+              <em>{piste.sousTitre}</em>
+            </span>
+            <span class="piste-humeur">{piste.humeur}</span>
+          </button>
+        {/each}
+      </div>
+
+      <div class="transport">
+        <button type="button" class="transport-btn" onclick={precedente} aria-label="Piste précédente">⏮</button>
+        <button
+          type="button"
+          class="transport-btn principal"
+          onclick={() => basculerAudio()}
+          aria-label={$settings.audioOn ? 'Mettre l’ambiance en pause' : 'Lancer l’ambiance'}
+        >
+          {$settings.audioOn ? '❙❙' : '▶'}
+        </button>
+        <button type="button" class="transport-btn" onclick={suivante} aria-label="Piste suivante">⏭</button>
+        <label class="volume">
+          <span class="meta-mono">VOL.</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round($settings.volume * 100)}
+            oninput={(evenement) => definirVolume(Number(evenement.currentTarget.value) / 100)}
+            aria-label="Volume du chansonnier"
+          />
+        </label>
+      </div>
+
+      <p class="player-description">{pisteCourante.description}</p>
+      <p class="player-credits meta-mono">
+        {pisteCourante.tonalite} · {pisteCourante.tempo} · SYNTHÈSE WEB AUDIO, AUCUN FICHIER
+      </p>
+    </div>
+  {/if}
+</div>

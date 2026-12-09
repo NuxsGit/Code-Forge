@@ -1,13 +1,18 @@
 <script lang="ts">
   import { base } from '$app/paths';
+  import AmbientAudioEngine from '$lib/components/AmbientAudioEngine.svelte';
+  import { LECONS, TOTAL_LECONS } from '$lib/data/curriculum';
   import { progress } from '$lib/stores/progress';
-  import { basculerAudio, basculerTheme, definirVolume, settings } from '$lib/stores/settings';
+  import { basculerTheme, settings } from '$lib/stores/settings';
   import { calculerRangLocal } from '$lib/wasm/bridge';
 
-  let volumeOuvert = $state(false);
   let xpAffiche = $state($progress.xp);
 
   let rangInfo = $derived(calculerRangLocal($progress.xp));
+  let atelier = $derived(
+    LECONS.find((lecon) => !$progress.chapitresLus.includes(lecon.slug)) ?? LECONS[0]
+  );
+  let lues = $derived($progress.chapitresLus.length);
 
   // Compteur d'XP animé en ressort vers la valeur réelle du store.
   $effect(() => {
@@ -24,10 +29,6 @@
     raf = requestAnimationFrame(pas);
     return () => cancelAnimationFrame(raf);
   });
-
-  function fermerVolume(): void {
-    volumeOuvert = false;
-  }
 </script>
 
 <header class="masthead">
@@ -40,44 +41,13 @@
     </a>
 
     <nav class="masthead-nav" aria-label="Navigation principale">
-      <a class="nav-link" href="{base}/">Sommaire</a>
-      <a class="nav-link" href="{base}/cours/fondations-memoire">Atelier</a>
+      <a class="nav-link" href="{base}/sommaire">Sommaire</a>
+      <a class="nav-link" href="{base}/cours/{atelier.slug}">Atelier</a>
       <a class="nav-link" href="{base}/#progression">Progression</a>
     </nav>
 
     <div class="masthead-actions">
-      <div class="volume-wrap">
-        <button
-          type="button"
-          class="btn-control"
-          aria-pressed={$settings.audioOn}
-          onclick={() => basculerAudio()}
-          oncontextmenu={(e) => {
-            e.preventDefault();
-            volumeOuvert = !volumeOuvert;
-          }}
-          title="Ambiance sonore (clic droit : volume)"
-        >
-          <span class="wave-bars" class:on={$settings.audioOn} aria-hidden="true">
-            <span></span><span></span><span></span><span></span>
-          </span>
-          SON : {$settings.audioOn ? 'ON' : 'OFF'}
-        </button>
-        {#if volumeOuvert}
-          <div class="volume-popover" role="dialog" aria-label="Réglage du volume">
-            <label class="meta-mono" for="volume-range">Volume d'ambiance</label>
-            <input
-              id="volume-range"
-              type="range"
-              min="0"
-              max="100"
-              value={Math.round($settings.volume * 100)}
-              oninput={(e) => definirVolume(Number(e.currentTarget.value) / 100)}
-            />
-            <button type="button" class="btn-quiet" onclick={fermerVolume}>Fermer</button>
-          </div>
-        {/if}
-      </div>
+      <AmbientAudioEngine />
       <button
         type="button"
         class="btn-control"
@@ -92,10 +62,10 @@
 
   <div class="subheader">
     <div class="subheader-inner">
-      <span>VOL. I § TOME DES FONDATIONS § 100 % STATIQUE &amp; GRATUIT</span>
+      <span>VOL. I–X § TOME DES FONDATIONS § {TOTAL_LECONS} LEÇONS LIBRES</span>
       <span>
         PROGRESSION : <span class="xp-value">{Math.round(xpAffiche)} XP</span> § RANG :
-        <span class="rank-value">{rangInfo.rang}</span>
+        <span class="rank-value">{rangInfo.rang}</span> § {lues}/{TOTAL_LECONS} LEÇONS LUES
       </span>
     </div>
   </div>

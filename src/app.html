@@ -3,11 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta
-      name="description"
-      content="F. Forge — Le Guide du Programmeur : publication éducative interactive 100 % gratuite et statique. Architecture mémoire, logique, structures et algorithmes, propulsés par un moteur Rust WebAssembly."
-    />
-    <title>F. Forge — Le Guide du Programmeur</title>
+    <!-- Le titre et la description sont fournis page par page via <svelte:head>. -->
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23EAE4D3'/%3E%3Ctext x='32' y='46' font-family='Georgia,serif' font-size='40' font-weight='700' text-anchor='middle' fill='%238C2D27'%3EF.%3C/text%3E%3C/svg%3E"
@@ -39,6 +35,25 @@
     %sveltekit.head%
   </head>
   <body data-sveltekit-preload-data="hover">
+    <noscript>
+      <div
+        style="max-width: 38rem; margin: 5rem auto; padding: 0 1.5rem; line-height: 1.65; color: #1c1b18; background: #eae4d3; font-family: Georgia, 'Times New Roman', serif"
+      >
+        <p
+          style="font-family: ui-monospace, 'SFMono-Regular', monospace; font-size: 0.7rem; letter-spacing: 0.2em; text-transform: uppercase; color: #8c2d27"
+        >
+          F. Forge — Le Guide du Programmeur
+        </p>
+        <h1 style="font-size: 2rem; line-height: 1.15; margin: 0.75rem 0 1rem">
+          Cette publication se compose avec JavaScript.
+        </h1>
+        <p>
+          Les planches de code, la règle graduée et les exercices vérifiés par le moteur WebAssembly
+          se dessinent dans le navigateur. Activez JavaScript, puis ouvrez le site à sa racine : le
+          sommaire général y donne accès aux cent leçons, tome par tome.
+        </p>
+      </div>
+    </noscript>
     <div style="display: contents">%sveltekit.body%</div>
   </body>
 </html>

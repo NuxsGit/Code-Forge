@@ -1,14 +1,14 @@
 //! Moteur pédagogique de F. Forge — compilé en WebAssembly.
 //!
 //! Quatre fonctions exposées à JavaScript via `wasm-bindgen` :
-//! - `analyser_code_apprenti` : validation pédagogique d'un exercice.
+//! - `analyser_code_apprenti` : validation pédagogique par moteur de règles.
 //! - `simuler_tri_pas_a_pas` : enregistrement pas à pas d'un tri.
 //! - `simuler_memoire_stack_heap` : état de la mémoire à chaque étape.
 //! - `calculer_rang_scribe` : rang éditorial selon l'XP accumulée.
 //!
 //! Toutes les fonctions retournent une chaîne JSON sérialisée par `serde_json`.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
 // ---------------------------------------------------------------------------
@@ -22,6 +22,7 @@ struct ResultatAnalyse {
     titre: String,
     diagnostic: String,
     conseil: String,
+    criteres: Vec<Critere>,
 }
 
 #[derive(Serialize, Clone)]
@@ -74,65 +75,60 @@ struct ResultatRang {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Analyseur de code apprenti
+// 1. Analyseur de code apprenti — moteur de règles déclaratives
 // ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+struct Critere {
+    ok: bool,
+    libelle: String,
+}
+
+/// Règles d'une leçon, transmises en JSON par l'application.
+///
+/// ```json
+/// {
+///   "requis": ["let", "mut", "::"],
+///   "interdits": [".unwrap()"],
+///   "signature": "fn main",
+///   "min_lignes": 2,
+///   "verifier_delimiteurs": true,
+///   "xp": 100,
+///   "conseil": "Déclarez une variable mutable typée."
+/// }
+/// ```
+#[derive(Deserialize, Default)]
+struct Regles {
+    #[serde(default)]
+    requis: Vec<String>,
+    #[serde(default)]
+    interdits: Vec<String>,
+    #[serde(default)]
+    signature: String,
+    #[serde(default = "min_lignes_defaut")]
+    min_lignes: usize,
+    #[serde(default = "delimiteurs_defaut")]
+    verifier_delimiteurs: bool,
+    #[serde(default = "xp_defaut")]
+    xp: u32,
+    #[serde(default)]
+    conseil: String,
+}
+
+fn min_lignes_defaut() -> usize {
+    1
+}
+
+fn delimiteurs_defaut() -> bool {
+    true
+}
+
+fn xp_defaut() -> u32 {
+    100
+}
 
 fn compter_caractere(code: &str, c: char) -> usize {
     code.chars().filter(|&ch| ch == c).count()
-}
-
-fn syntaxe_de_base(code: &str) -> (bool, String) {
-    let nettoye = code.trim();
-    if nettoye.is_empty() {
-        return (
-            false,
-            "Le code est vide : écrivez au moins une instruction.".to_string(),
-        );
-    }
-    let accolades_ouvrantes = compter_caractere(code, '{');
-    let accolades_fermantes = compter_caractere(code, '}');
-    if accolades_ouvrantes != accolades_fermantes {
-        return (
-            false,
-            format!(
-                "Accolades déséquilibrées : {} ouvrante(s) contre {} fermante(s).",
-                accolades_ouvrantes, accolades_fermantes
-            ),
-        );
-    }
-    let parentheses_ouvrantes = compter_caractere(code, '(');
-    let parentheses_fermantes = compter_caractere(code, ')');
-    if parentheses_ouvrantes != parentheses_fermantes {
-        return (
-            false,
-            format!(
-                "Parenthèses déséquilibrées : {} ouvrante(s) contre {} fermante(s).",
-                parentheses_ouvrantes, parentheses_fermantes
-            ),
-        );
-    }
-    let crochets_ouvrants = compter_caractere(code, '[');
-    let crochets_fermants = compter_caractere(code, ']');
-    if crochets_ouvrants != crochets_fermants {
-        return (
-            false,
-            format!(
-                "Crochets déséquilibrés : {} ouvrant(s) contre {} fermant(s).",
-                crochets_ouvrants, crochets_fermants
-            ),
-        );
-    }
-    if compter_caractere(code, '"') % 2 != 0 {
-        return (
-            false,
-            "Une chaîne de caractères semble ouverte sans guillemet fermant.".to_string(),
-        );
-    }
-    (true, "Syntaxe de base équilibrée.".to_string())
-}
-
-fn contient(code: &str, motif: &str) -> bool {
-    code.contains(motif)
 }
 
 /// Présence d'un mot entier (délimité par des caractères non alphanumériques).
@@ -164,149 +160,208 @@ fn contient_mot(code: &str, mot: &str) -> bool {
     false
 }
 
-#[wasm_bindgen]
-pub fn analyser_code_apprenti(code: &str, exercice_id: &str) -> String {
-    let (syntaxe_ok, message_syntaxe) = syntaxe_de_base(code);
-    // (condition remplie, libellé pédagogique)
-    let mut controles: Vec<(bool, String)> = Vec::new();
-    let mut conseil_par_defaut = "Relisez la consigne et comparez votre code à l'exemple corrigé du chapitre.".to_string();
+/// Un motif purement alphanumérique est cherché comme un mot entier ; un motif
+/// contenant de la ponctuation (`&mut`, `->`, `.unwrap()`) ou commençant par un
+/// chiffre (`0b`, `0x`) est cherché comme une sous-chaîne.
+fn contient_motif(code: &str, motif: &str) -> bool {
+    if motif.is_empty() {
+        return true;
+    }
+    let alphanumerique = motif.chars().all(|c| c.is_alphanumeric() || c == '_');
+    // Un motif qui commence par un chiffre (0b, 0x, 1_000) est un fragment de
+    // littéral : on le cherche tel quel, sans exigence de frontière de mot.
+    let commence_par_chiffre = motif.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false);
+    if alphanumerique && !commence_par_chiffre {
+        contient_mot(code, motif)
+    } else {
+        code.contains(motif)
+    }
+}
 
-    match exercice_id {
-        "chap1-vars" => {
-            conseil_par_defaut =
-                "Déclarez une variable mutable typée, par exemple : let mut compteur: i32 = 0;"
-                    .to_string();
-            controles.push((contient_mot(code, "let"), "mot-clé « let » présent".to_string()));
-            controles.push((
-                contient_mot(code, "mut"),
-                "mot-clé « mut » présent (mutabilité explicite)".to_string(),
-            ));
-            controles.push((
-                contient(code, ":"),
-                "annotation de type présente (ex. : i32, String, f64)".to_string(),
-            ));
-            controles.push((
-                contient(code, "="),
-                "initialisation avec « = » présente".to_string(),
-            ));
-            controles.push((
-                contient(code, ";"),
-                "point-virgule de fin d'instruction présent".to_string(),
+fn normaliser_espaces(texte: &str) -> String {
+    texte.split_whitespace().collect::<Vec<&str>>().join(" ")
+}
+
+fn lignes_utiles(code: &str) -> Vec<&str> {
+    code.lines().filter(|ligne| !ligne.trim().is_empty()).collect()
+}
+
+/// Vérifie l'équilibre des délimiteurs et des chaînes, sans analyse syntaxique.
+fn equilibre_delimiteurs(code: &str) -> Result<(), String> {
+    let paires = [('{', '}'), ('(', ')'), ('[', ']')];
+    for (ouvrant, fermant) in paires {
+        let ouverts = compter_caractere(code, ouvrant);
+        let fermes = compter_caractere(code, fermant);
+        if ouverts != fermes {
+            return Err(format!(
+                "délimiteurs {} / {} déséquilibrés ({} contre {})",
+                ouvrant, fermant, ouverts, fermes
             ));
         }
-        "chap2-loop" => {
-            conseil_par_defaut =
-                "Bouclez avec for ou while, filtrez avec if, et combinez vos conditions avec && ou ||."
-                    .to_string();
-            controles.push((
-                contient_mot(code, "for") || contient_mot(code, "while"),
-                "boucle « for » ou « while » présente".to_string(),
-            ));
-            controles.push((contient_mot(code, "if"), "condition « if » présente".to_string()));
-            controles.push((
-                contient(code, "&&") || contient(code, "||"),
-                "opérateur logique « && » ou « || » présent".to_string(),
-            ));
-            controles.push((
-                contient(code, "==")
-                    || contient(code, "!=")
-                    || contient(code, "<=")
-                    || contient(code, ">=")
-                    || contient(code, "<")
-                    || contient(code, ">"),
-                "comparaison (==, !=, <, >, <=, >=) présente".to_string(),
-            ));
-            controles.push((
-                contient_mot(code, "else")
-                    || contient_mot(code, "break")
-                    || contient_mot(code, "continue"),
-                "branche « else », « break » ou « continue » présente".to_string(),
-            ));
+    }
+    if compter_caractere(code, '"') % 2 != 0 {
+        return Err("chaîne de caractères ouverte sans guillemet fermant".to_string());
+    }
+    Ok(())
+}
+
+fn resultat_erreur(message: String) -> String {
+    let resultat = ResultatAnalyse {
+        valide: false,
+        xp_gagne: 0,
+        titre: "Règles illisibles".to_string(),
+        diagnostic: message.clone(),
+        conseil: "Vérifiez la définition des règles de cet exercice.".to_string(),
+        criteres: vec![Critere {
+            ok: false,
+            libelle: message,
+        }],
+    };
+    serde_json::to_string(&resultat).unwrap_or_else(|_| {
+        "{\"valide\":false,\"xp_gagne\":0,\"titre\":\"Erreur interne\",\"diagnostic\":\"Sérialisation impossible.\",\"conseil\":\"Rechargez la page.\",\"criteres\":[]}".to_string()
+    })
+}
+
+/// Valide le code d'un apprenti contre les règles déclaratives d'une leçon.
+///
+/// `lecon_num` sert uniquement au diagnostic (numéro absolu de 1 à 100).
+#[wasm_bindgen]
+pub fn analyser_code_apprenti(code: &str, lecon_num: u32, regles_json: &str) -> String {
+    let regles: Regles = match serde_json::from_str(regles_json) {
+        Ok(valeurs) => valeurs,
+        Err(erreur) => {
+            return resultat_erreur(format!("JSON de règles invalide : {erreur}"));
         }
-        "chap3-array" => {
-            conseil_par_defaut =
-                "Créez un tableau contigu [1, 2, 3], empruntez-le avec & et parcourez-le avec .iter()."
-                    .to_string();
-            controles.push((
-                contient(code, "[") && contient(code, "]"),
-                "crochets [ ] de tableau présents".to_string(),
-            ));
-            controles.push((
-                contient(code, "&"),
-                "emprunt de référence « & » présent".to_string(),
-            ));
-            controles.push((
-                contient(code, ".iter()")
-                    || contient(code, ".len()")
-                    || contient(code, "[0]")
-                    || contient(code, ".get("),
-                "accès par index, .iter() ou .len() présent".to_string(),
-            ));
-            controles.push((contient_mot(code, "let"), "déclaration « let » présente".to_string()));
-            controles.push((
-                contient(code, ";"),
-                "point-virgule de fin d'instruction présent".to_string(),
-            ));
-        }
-        "chap4-algo" => {
-            conseil_par_defaut =
-                "Définissez une fonction fn tri(...) qui parcourt le tableau et compare les éléments."
-                    .to_string();
-            controles.push((
-                contient_mot(code, "fn"),
-                "définition de fonction « fn » présente".to_string(),
-            ));
-            controles.push((
-                contient(code, "->") || contient_mot(code, "return"),
-                "type de retour « -> » ou « return » présent".to_string(),
-            ));
-            controles.push((
-                contient_mot(code, "for") || contient_mot(code, "while"),
-                "boucle de parcours « for » ou « while » présente".to_string(),
-            ));
-            controles.push((contient_mot(code, "if"), "condition « if » présente".to_string()));
-            controles.push((
-                contient(code, "len()") || contient(code, "swap") || contient(code, "<") || contient(code, ">"),
-                "comparaison ou échange (len(), swap, <, >) présent".to_string(),
-            ));
-        }
-        _ => {
-            conseil_par_defaut =
-                "Exercice inconnu : vérifiez l'identifiant transmis par la page.".to_string();
-            controles.push((false, "identifiant d'exercice inconnu".to_string()));
+    };
+
+    let mut criteres: Vec<Critere> = Vec::new();
+    let mut syntaxe_ok = true;
+
+    // 1. Code non vide.
+    let nombre_lignes = lignes_utiles(code).len();
+    let non_vide = !code.trim().is_empty();
+    criteres.push(Critere {
+        ok: non_vide,
+        libelle: if non_vide {
+            format!("code présent ({nombre_lignes} ligne(s) utile(s))")
+        } else {
+            "le code est vide : écrivez au moins une instruction".to_string()
+        },
+    });
+    if !non_vide {
+        syntaxe_ok = false;
+    }
+
+    // 2. Équilibre des délimiteurs.
+    if regles.verifier_delimiteurs && non_vide {
+        match equilibre_delimiteurs(code) {
+            Ok(()) => criteres.push(Critere {
+                ok: true,
+                libelle: "délimiteurs équilibrés ({} () []) et chaînes fermées".to_string(),
+            }),
+            Err(message) => {
+                syntaxe_ok = false;
+                criteres.push(Critere {
+                    ok: false,
+                    libelle: message,
+                });
+            }
         }
     }
 
-    let controles_reussis = controles.iter().filter(|(ok, _)| *ok).count();
-    let valide = syntaxe_ok && controles_reussis == controles.len() && !controles.is_empty();
+    // 3. Nombre minimal de lignes utiles.
+    if regles.min_lignes > 1 {
+        let assez = nombre_lignes >= regles.min_lignes;
+        criteres.push(Critere {
+            ok: assez,
+            libelle: if assez {
+                format!("au moins {} ligne(s) de code", regles.min_lignes)
+            } else {
+                format!(
+                    "{} ligne(s) utile(s) sur {} attendue(s)",
+                    nombre_lignes, regles.min_lignes
+                )
+            },
+        });
+    }
 
-    let xp_gagne: u32 = if valide {
-        100
+    // 4. Signature attendue.
+    if !regles.signature.trim().is_empty() {
+        let attendu = normaliser_espaces(&regles.signature);
+        let present = normaliser_espaces(code).contains(&attendu);
+        criteres.push(Critere {
+            ok: present,
+            libelle: if present {
+                format!("signature attendue « {} »", regles.signature)
+            } else {
+                format!("signature manquante : « {} »", regles.signature)
+            },
+        });
+    }
+
+    // 5. Motifs requis.
+    for motif in &regles.requis {
+        let present = contient_motif(code, motif);
+        criteres.push(Critere {
+            ok: present,
+            libelle: if present {
+                format!("« {motif} » présent")
+            } else {
+                format!("« {motif} » attendu")
+            },
+        });
+    }
+
+    // 6. Motifs interdits (API déconseillée pour cette leçon).
+    for motif in &regles.interdits {
+        let present = contient_motif(code, motif);
+        criteres.push(Critere {
+            ok: !present,
+            libelle: if present {
+                format!("« {motif} » est interdit dans cette leçon")
+            } else {
+                format!("aucun recours à « {motif} »")
+            },
+        });
+    }
+
+    let reussis = criteres.iter().filter(|c| c.ok).count();
+    let total = criteres.len().max(1);
+    let valide = syntaxe_ok && reussis == criteres.len() && !criteres.is_empty();
+
+    let xp_reference = if regles.xp == 0 { 100 } else { regles.xp };
+    let xp_gagne = if valide {
+        xp_reference
     } else {
-        let partiel = (controles_reussis as u32) * 10 + if syntaxe_ok { 10 } else { 0 };
-        partiel.min(90)
+        let partiel = (reussis as u32)
+            .saturating_mul(xp_reference)
+            .checked_div(total as u32)
+            .unwrap_or(0)
+            .saturating_mul(6)
+            / 10;
+        partiel.min(xp_reference.saturating_sub(1))
     };
 
     let titre = if valide {
-        "Exercice validé par le moteur Rust".to_string()
+        format!("Leçon {lecon_num:02} validée par le moteur Rust")
     } else if !syntaxe_ok {
         "Syntaxe à corriger".to_string()
     } else {
-        "Analyse en cours — quelques points à ajuster".to_string()
+        format!("Leçon {lecon_num:02} — {reussis}/{total} critères satisfaits")
     };
 
-    let mut lignes: Vec<String> = Vec::new();
-    lignes.push(message_syntaxe);
-    for (ok, libelle) in &controles {
-        let marque = if *ok { "✓" } else { "✗" };
-        lignes.push(format!("{} {}", marque, libelle));
-    }
-    let diagnostic = lignes.join(" · ");
+    let diagnostic = criteres
+        .iter()
+        .map(|critere| format!("{} {}", if critere.ok { "✓" } else { "✗" }, critere.libelle))
+        .collect::<Vec<String>>()
+        .join(" · ");
 
     let conseil = if valide {
-        "Parfait : tous les critères pédagogiques sont remplis. Estampillez le chapitre pour consolider votre XP.".to_string()
+        "Tous les critères sont satisfaits : estampillez la leçon pour consolider votre XP.".to_string()
+    } else if !regles.conseil.trim().is_empty() {
+        regles.conseil.clone()
     } else {
-        conseil_par_defaut
+        "Reprenez les critères marqués ✗ un par un, puis validez à nouveau.".to_string()
     };
 
     let resultat = ResultatAnalyse {
@@ -315,9 +370,10 @@ pub fn analyser_code_apprenti(code: &str, exercice_id: &str) -> String {
         titre,
         diagnostic,
         conseil,
+        criteres,
     };
     serde_json::to_string(&resultat).unwrap_or_else(|_| {
-        "{\"valide\":false,\"xp_gagne\":0,\"titre\":\"Erreur interne\",\"diagnostic\":\"Sérialisation impossible.\",\"conseil\":\"Rechargez la page.\"}".to_string()
+        "{\"valide\":false,\"xp_gagne\":0,\"titre\":\"Erreur interne\",\"diagnostic\":\"Sérialisation impossible.\",\"conseil\":\"Rechargez la page.\",\"criteres\":[]}".to_string()
     })
 }
 
@@ -879,4 +935,134 @@ pub fn calculer_rang_scribe(xp: u32) -> String {
     serde_json::to_string(&resultat).unwrap_or_else(|_| {
         "{\"rang\":\"Lecteur Apprenti\",\"niveau\":1,\"xp\":0,\"xp_min_palier\":0,\"xp_max_palier\":250,\"pourcentage\":0.0,\"prochain_rang\":\"Typographe Junior\",\"xp_restant\":250}".to_string()
     })
+}
+
+// ---------------------------------------------------------------------------
+// Tests natifs — le moteur doit se vérifier sans navigateur ni WebAssembly
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REGLES: &str = r#"{
+        "requis": ["String::from", "&str", ".len()"],
+        "interdits": ["clone()"],
+        "signature": "fn mesurer(texte: &str)",
+        "min_lignes": 4,
+        "verifier_delimiteurs": true,
+        "xp": 130,
+        "conseil": "Mesurez par emprunt : aucun clone n'est nécessaire."
+    }"#;
+
+    const SOLUTION: &str = r#"fn mesurer(texte: &str) -> usize {
+    texte.len()
+}
+
+fn main() {
+    let message = String::from("forge");
+    println!("{}", mesurer(&message));
+}"#;
+
+    fn analyser(code: &str) -> serde_json::Value {
+        let sortie = analyser_code_apprenti(code, 15, REGLES);
+        serde_json::from_str(&sortie).expect("la sortie doit être un JSON valide")
+    }
+
+    #[test]
+    fn la_solution_valide_rapporte_l_xp_plein() {
+        let sortie = analyser(SOLUTION);
+        assert_eq!(sortie["valide"], serde_json::Value::Bool(true));
+        assert_eq!(sortie["xp_gagne"].as_u64(), Some(130));
+        let criteres = sortie["criteres"].as_array().expect("critères présents");
+        assert!(criteres
+            .iter()
+            .all(|critere| critere["ok"] == serde_json::Value::Bool(true)));
+    }
+
+    #[test]
+    fn un_motif_interdit_bloque_la_validation() {
+        let code = SOLUTION.replace("texte.len()", "texte.clone().len()");
+        assert!(code.contains("clone()"));
+        let sortie = analyser(&code);
+        assert_eq!(sortie["valide"], serde_json::Value::Bool(false));
+        let xp = sortie["xp_gagne"].as_u64().expect("xp numérique");
+        assert!(xp > 0 && xp < 130, "XP partiel attendu, obtenu {xp}");
+    }
+
+    #[test]
+    fn un_litteral_binaire_se_lit_0b() {
+        assert!(contient_motif("let masque = 0b1010_1010;", "0b"));
+        assert!(!contient_motif("let masque = 170;", "0b"));
+        assert!(contient_motif("let teinte = 0xFF;", "0x"));
+    }
+
+    #[test]
+    fn les_identifiants_se_cherchent_en_mot_entier() {
+        assert!(contient_motif("let mut total = 0;", "mut"));
+        assert!(!contient_motif("let immutable = 1;", "mut"));
+        assert!(!contient_motif("let commutateur = true;", "mut"));
+    }
+
+    #[test]
+    fn un_code_vide_est_refuse_et_ne_paie_presque_rien() {
+        let sortie = analyser("");
+        assert_eq!(sortie["valide"], serde_json::Value::Bool(false));
+        assert_eq!(sortie["titre"], serde_json::Value::from("Syntaxe à corriger"));
+        let xp = sortie["xp_gagne"].as_u64().expect("xp numérique");
+        assert!(xp < 20, "un code vide ne peut pas rapporter {xp} XP");
+    }
+
+    #[test]
+    fn un_delimiteur_ouvert_invalide_le_code() {
+        let code = "fn main() {\n    println!(\"forge\");\n";
+        let sortie = analyser(code);
+        assert_eq!(sortie["valide"], serde_json::Value::Bool(false));
+        assert_eq!(sortie["titre"], serde_json::Value::from("Syntaxe à corriger"));
+    }
+
+    #[test]
+    fn un_json_de_regles_illisible_est_signale() {
+        let sortie = analyser_code_apprenti(SOLUTION, 15, "{ pas du json }");
+        let valeur: serde_json::Value = serde_json::from_str(&sortie).expect("JSON valide");
+        assert_eq!(valeur["valide"], serde_json::Value::Bool(false));
+        assert_eq!(valeur["titre"], serde_json::Value::from("Règles illisibles"));
+    }
+
+    #[test]
+    fn le_rang_progresse_par_paliers() {
+        let sortie = calculer_rang_scribe(520);
+        let valeur: serde_json::Value = serde_json::from_str(&sortie).expect("JSON valide");
+        assert_eq!(valeur["niveau"].as_u64(), Some(3));
+        assert_eq!(valeur["rang"], serde_json::Value::from("Rédacteur Technique"));
+    }
+
+    #[test]
+    fn le_tri_est_deterministe_et_trie() {
+        let premier = simuler_tri_pas_a_pas(8, "quick");
+        let second = simuler_tri_pas_a_pas(8, "quick");
+        assert_eq!(premier, second, "même entrée, mêmes étapes");
+
+        let etapes: serde_json::Value = serde_json::from_str(&premier).expect("JSON valide");
+        let liste = etapes.as_array().expect("tableau d'étapes");
+        assert!(!liste.is_empty());
+        let dernier = liste.last().expect("dernière étape");
+        let tableau: Vec<u64> = dernier["tableau"]
+            .as_array()
+            .expect("tableau")
+            .iter()
+            .map(|valeur| valeur.as_u64().expect("entier"))
+            .collect();
+        assert!(tableau.windows(2).all(|paire| paire[0] <= paire[1]));
+    }
+
+    #[test]
+    fn le_schema_memoire_couvre_les_huit_jalons() {
+        for etape in 0..8 {
+            let sortie = simuler_memoire_stack_heap(etape);
+            let valeur: serde_json::Value = serde_json::from_str(&sortie).expect("JSON valide");
+            assert_eq!(valeur["etape"].as_u64(), Some(etape as u64));
+            assert!(!valeur["titre"].as_str().unwrap_or("").is_empty());
+        }
+    }
 }
