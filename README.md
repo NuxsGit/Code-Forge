@@ -141,7 +141,7 @@ npm run check    # svelte-kit sync + svelte-check (TypeScript strict)
 ## 7. Déploiement GitHub Pages
 
 1. Pousser le dépôt sur GitHub (branche `main`).
-2. Dans **Settings → Pages**, choisir la source **GitHub Actions**.
+2. **Une seule fois** : dans **Settings → Pages**, choisir la source **GitHub Actions**. Sans cette activation, l'API Pages renvoie `404 Not Found` et le job `deploy` échoue (le build, lui, réussit). Variante automatisée : créer un secret `PAGES_TOKEN` (PAT avec le scope `repo`) — le workflow s'en sert alors pour créer le site Pages au premier passage.
 3. Le workflow `.github/workflows/deploy.yml` s'exécute à chaque `push` sur `main` :
    - installation de Rust stable + cible `wasm32-unknown-unknown` + `wasm-pack` ;
    - `wasm-pack build rust-engine --target web --out-dir ../static/wasm --release` ;
