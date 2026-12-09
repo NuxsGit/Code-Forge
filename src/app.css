@@ -2259,8 +2259,46 @@ button {
   .tomes-grid {
     grid-template-columns: 1fr;
   }
+}
 
-  .boots {
-    display: none;
-  }
+/* --------------------------------------------------------------------------
+   Page d'erreur (404 et incidents)
+   -------------------------------------------------------------------------- */
+
+.erreur-page {
+  padding-block: clamp(3rem, 8vw, 7rem);
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.erreur-page .display-title {
+  font-size: clamp(2.2rem, 5.5vw, 4rem);
+  max-width: 22ch;
+}
+
+.erreur-page .hero-lede {
+  max-width: 62ch;
+}
+
+.erreur-message {
+  border-left: 2px solid var(--accent-crimson);
+  padding: 0.5rem 0 0.5rem 0.9rem;
+  color: var(--ink-secondary);
+  font-size: 0.78rem;
+  word-break: break-word;
+}
+
+.erreur-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+}
+
+.erreur-note {
+  color: var(--ink-muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  max-width: 60ch;
 }
