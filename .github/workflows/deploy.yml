@@ -40,6 +40,9 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
+      - name: Tests unitaires du moteur Rust
+        run: cargo test --manifest-path rust-engine/Cargo.toml
+
       - name: Installation de wasm-pack
         run: |
           if ! command -v wasm-pack >/dev/null 2>&1; then

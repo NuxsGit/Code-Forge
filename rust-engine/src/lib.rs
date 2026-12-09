@@ -936,3 +936,131 @@ pub fn calculer_rang_scribe(xp: u32) -> String {
         "{\"rang\":\"Lecteur Apprenti\",\"niveau\":1,\"xp\":0,\"xp_min_palier\":0,\"xp_max_palier\":250,\"pourcentage\":0.0,\"prochain_rang\":\"Typographe Junior\",\"xp_restant\":250}".to_string()
     })
 }
+
+// ---------------------------------------------------------------------------
+// Tests natifs — le moteur doit se vérifier sans navigateur ni WebAssembly
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REGLES: &str = r#"{
+        "requis": ["String::from", "&str", ".len()"],
+        "interdits": ["clone()"],
+        "signature": "fn mesurer(texte: &str)",
+        "min_lignes": 4,
+        "verifier_delimiteurs": true,
+        "xp": 130,
+        "conseil": "Mesurez par emprunt : aucun clone n'est nécessaire."
+    }"#;
+
+    const SOLUTION: &str = r#"fn mesurer(texte: &str) -> usize {
+    texte.len()
+}
+
+fn main() {
+    let message = String::from("forge");
+    println!("{}", mesurer(&message));
+}"#;
+
+    fn analyser(code: &str) -> serde_json::Value {
+        let sortie = analyser_code_apprenti(code, 15, REGLES);
+        serde_json::from_str(&sortie).expect("la sortie doit être un JSON valide")
+    }
+
+    #[test]
+    fn la_solution_valide_rapporte_l_xp_plein() {
+        let sortie = analyser(SOLUTION);
+        assert_eq!(sortie["valide"], serde_json::Value::Bool(true));
+        assert_eq!(sortie["xp_gagne"].as_u64(), Some(130));
+        let criteres = sortie["criteres"].as_array().expect("critères présents");
+        assert!(criteres
+            .iter()
+            .all(|critere| critere["ok"] == serde_json::Value::Bool(true)));
+    }
+
+    #[test]
+    fn un_motif_interdit_bloque_la_validation() {
+        let code = SOLUTION.replace("texte.len()", "texte.clone().len()");
+        assert!(code.contains("clone()"));
+        let sortie = analyser(&code);
+        assert_eq!(sortie["valide"], serde_json::Value::Bool(false));
+        let xp = sortie["xp_gagne"].as_u64().expect("xp numérique");
+        assert!(xp > 0 && xp < 130, "XP partiel attendu, obtenu {xp}");
+    }
+
+    #[test]
+    fn un_litteral_binaire_se_lit_0b() {
+        assert!(contient_motif("let masque = 0b1010_1010;", "0b"));
+        assert!(!contient_motif("let masque = 170;", "0b"));
+        assert!(contient_motif("let teinte = 0xFF;", "0x"));
+    }
+
+    #[test]
+    fn les_identifiants_se_cherchent_en_mot_entier() {
+        assert!(contient_motif("let mut total = 0;", "mut"));
+        assert!(!contient_motif("let immutable = 1;", "mut"));
+        assert!(!contient_motif("let commutateur = true;", "mut"));
+    }
+
+    #[test]
+    fn un_code_vide_est_refuse_sans_xp() {
+        let sortie = analyser("");
+        assert_eq!(sortie["valide"], serde_json::Value::Bool(false));
+        assert_eq!(sortie["xp_gagne"].as_u64(), Some(0));
+    }
+
+    #[test]
+    fn un_delimiteur_ouvert_invalide_le_code() {
+        let code = "fn main() {\n    println!(\"forge\");\n";
+        let sortie = analyser(code);
+        assert_eq!(sortie["valide"], serde_json::Value::Bool(false));
+        assert_eq!(sortie["titre"], serde_json::Value::from("Syntaxe à corriger"));
+    }
+
+    #[test]
+    fn un_json_de_regles_illisible_est_signale() {
+        let sortie = analyser_code_apprenti(SOLUTION, 15, "{ pas du json }");
+        let valeur: serde_json::Value = serde_json::from_str(&sortie).expect("JSON valide");
+        assert_eq!(valeur["valide"], serde_json::Value::Bool(false));
+        assert_eq!(valeur["titre"], serde_json::Value::from("Règles illisibles"));
+    }
+
+    #[test]
+    fn le_rang_progresse_par_paliers() {
+        let sortie = calculer_rang_scribe(520);
+        let valeur: serde_json::Value = serde_json::from_str(&sortie).expect("JSON valide");
+        assert_eq!(valeur["niveau"].as_u64(), Some(3));
+        assert_eq!(valeur["rang"], serde_json::Value::from("Rédacteur Technique"));
+    }
+
+    #[test]
+    fn le_tri_est_deterministe_et_trie() {
+        let premier = simuler_tri_pas_a_pas(8, "quick");
+        let second = simuler_tri_pas_a_pas(8, "quick");
+        assert_eq!(premier, second, "même entrée, mêmes étapes");
+
+        let etapes: serde_json::Value = serde_json::from_str(&premier).expect("JSON valide");
+        let liste = etapes.as_array().expect("tableau d'étapes");
+        assert!(!liste.is_empty());
+        let dernier = liste.last().expect("dernière étape");
+        let tableau: Vec<u64> = dernier["tableau"]
+            .as_array()
+            .expect("tableau")
+            .iter()
+            .map(|valeur| valeur.as_u64().expect("entier"))
+            .collect();
+        assert!(tableau.windows(2).all(|paire| paire[0] <= paire[1]));
+    }
+
+    #[test]
+    fn le_schema_memoire_couvre_les_huit_jalons() {
+        for etape in 0..8 {
+            let sortie = simuler_memoire_stack_heap(etape);
+            let valeur: serde_json::Value = serde_json::from_str(&sortie).expect("JSON valide");
+            assert_eq!(valeur["etape"].as_u64(), Some(etape as u64));
+            assert!(!valeur["titre"].as_str().unwrap_or("").is_empty());
+        }
+    }
+}
