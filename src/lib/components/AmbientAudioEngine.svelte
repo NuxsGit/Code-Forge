@@ -8,9 +8,23 @@
     definirVolume,
     settings
   } from '$lib/stores/settings';
+  import { tirageGeneratif } from '$lib/stores/ambiance';
+  import {
+    creerComposition,
+    hauteurDegre,
+    type Composition,
+    type Frappe,
+    type NoteLuth
+  } from '$lib/audio/compositeur';
+  import { creerLuth, hauteursDeLaComposition } from '$lib/audio/luth';
 
   /**
    * Chansonnier de l'atelier — synthèse 100 % Web Audio, aucun fichier audio.
+   *
+   * Cinq ambiances, dont une entièrement générative :
+   *  - Luth de Forge : corde pincée Karplus-Strong et compositeur stochastique ;
+   *    mode, tempo, motif et ornements sont tirés au sort, et le thème se
+   *    renouvelle à chaque reprise.
    *
    * Quatre ambiances écrites note par note :
    *  - Scriptorium : bourdon grave en quinte, luth dorien, bruit de papier.
@@ -23,6 +37,16 @@
    */
 
   const PISTES: PisteAudio[] = [
+    {
+      id: 'luth',
+      titre: 'Luth de Forge',
+      sousTitre: 'corde pincée & tirage au sort',
+      humeur: 'Improvisé',
+      tonalite: 'tirage aléatoire',
+      tempo: '♩ 48–132 selon le tirage',
+      description:
+        'Un luth simulé corde par corde (Karplus-Strong, cordes doubles, caisse bombée) et un compositeur stochastique : profil, mode, tempo, motif et ornements sont tirés au sort, puis un nouveau thème naît à chaque reprise. Médiéval, fantasie, ténèbres ou scriptorium — personne ne sait ce que la rosace va chanter.'
+    },
     {
       id: 'scriptorium',
       titre: 'Scriptorium',
@@ -257,6 +281,7 @@
     const contexte = graphe;
     const sortie = master;
     const arrets: Array<() => void> = [];
+    if (id !== 'luth') tirageGeneratif.set(null);
 
     if (id === 'scriptorium') {
       pasDuree = 1.9;
@@ -359,7 +384,108 @@
       };
     }
 
+    if (id === 'luth') {
+      const luth = creerLuth({ contexte, destination: sortie, reverb, volume: 0.62 });
+      arrets.push(() => luth.fermer());
+
+      let arretsTheme: Array<() => void> = [];
+      let theme = creerComposition();
+      let notesParPas = indexerNotes(theme);
+      let percussionsParPas = indexerPercussions(theme);
+
+      function installer(nouveauTheme: Composition): void {
+        arretsTheme.forEach((arreter) => arreter());
+        arretsTheme = [];
+        if (nouveauTheme.bourdon > 0) {
+          arretsTheme.push(
+            bourdon(
+              contexte,
+              sortie,
+              [nouveauTheme.bourdon, nouveauTheme.bourdon * 1.5],
+              0.045,
+              240
+            )
+          );
+        }
+        luth.prechauffer(hauteursDeLaComposition(nouveauTheme));
+        tirageGeneratif.set({
+          graine: nouveauTheme.graine,
+          profil: nouveauTheme.profilTitre,
+          mode: nouveauTheme.modeTitre,
+          tempo: nouveauTheme.tempo,
+          secondes: Math.round(nouveauTheme.longueurPas * nouveauTheme.pasDuree),
+          notes: nouveauTheme.notes.length
+        });
+      }
+
+      installer(theme);
+      pasDuree = theme.pasDuree;
+
+      jouerPas = (index, temps) => {
+        // Toutes les X mesures, un thème neuf : la génération ne s'arrête jamais.
+        if (index > 0 && index % theme.longueurPas === 0) {
+          theme = creerComposition();
+          installer(theme);
+          notesParPas = indexerNotes(theme);
+          percussionsParPas = indexerPercussions(theme);
+          pasDuree = theme.pasDuree;
+        }
+        const position = index % theme.longueurPas;
+
+        for (const note of notesParPas.get(position) ?? []) {
+          luth.pincer(note.note, temps + note.micro, note.velocite, note.duree * theme.pasDuree);
+        }
+        for (const frappe of percussionsParPas.get(position) ?? []) {
+          frapperPercussion(frappe, temps, theme);
+        }
+      };
+
+      arrets.push(() => {
+        arretsTheme.forEach((arreter) => arreter());
+        arretsTheme = [];
+      });
+    }
+
     arreterPiste = () => arrets.forEach((arreter) => arreter());
+  }
+
+  /** Regroupe les notes d'un thème par position rythmique. */
+  function indexerNotes(theme: Composition): Map<number, NoteLuth[]> {
+    const carte = new Map<number, NoteLuth[]>();
+    for (const note of theme.notes) {
+      const liste = carte.get(note.pas);
+      if (liste) liste.push(note);
+      else carte.set(note.pas, [note]);
+    }
+    return carte;
+  }
+
+  /** Regroupe les frappes d'un thème par position rythmique. */
+  function indexerPercussions(theme: Composition): Map<number, Frappe[]> {
+    const carte = new Map<number, Frappe[]>();
+    for (const frappe of theme.percussions) {
+      const liste = carte.get(frappe.pas);
+      if (liste) liste.push(frappe);
+      else carte.set(frappe.pas, [frappe]);
+    }
+    return carte;
+  }
+
+  /** Percussions du luth : tabor, tambourin et cloche accordée sur la tonique. */
+  function frapperPercussion(frappe: Frappe, temps: number, theme: Composition): void {
+    if (!graphe || !master) return;
+    if (frappe.instrument === 'tabor') {
+      tambour(graphe, master, temps, frappe.velocite * 0.42);
+    } else if (frappe.instrument === 'tambourin') {
+      bruit(graphe, master, temps, 0.07, frappe.velocite * 0.09, 5200, 'highpass');
+    } else {
+      cloche(graphe, master, frequenceDe(theme, 7), temps, frappe.velocite * 0.06);
+    }
+  }
+
+  /** Fréquence d'un degré du thème (utile aux percussions accordées). */
+  function frequenceDe(theme: Composition, degre: number): number {
+    return 440 * 2 ** ((hauteurDegre(theme, degre) - 69) / 12);
   }
 
   // ---------------------------------------------------------------------------
@@ -592,6 +718,17 @@
       </div>
 
       <p class="player-description">{pisteCourante.description}</p>
+
+      {#if pisteCourante.id === 'luth' && $tirageGeneratif}
+        <div class="player-tirage">
+          <span class="meta-mono">TIRAGE № {String($tirageGeneratif.graine).padStart(10, '0')}</span>
+          <span class="meta-mono">
+            {$tirageGeneratif.profil} · {$tirageGeneratif.mode} · {$tirageGeneratif.tempo} ♩ ·
+            {$tirageGeneratif.notes} notes · {$tirageGeneratif.secondes} s
+          </span>
+          <span class="meta-mono">NOUVEAU THÈME À CHAQUE REPRISE</span>
+        </div>
+      {/if}
       <p class="player-credits meta-mono">
         {pisteCourante.tonalite} · {pisteCourante.tempo} · SYNTHÈSE WEB AUDIO, AUCUN FICHIER
       </p>
