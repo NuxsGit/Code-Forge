@@ -14,6 +14,11 @@
   let suivant = $derived(index >= 0 && index < COURSES.length - 1 ? COURSES[index + 1] : null);
 </script>
 
+<svelte:head>
+  <title>Ch. {chapitre.numeroArabe} · {chapitre.titre} — F. Forge</title>
+  <meta name="description" content={chapitre.resume} />
+</svelte:head>
+
 <div class="page-shell">
   <header class="chapter-hero">
     <div class="meta-line">

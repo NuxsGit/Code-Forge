@@ -110,7 +110,11 @@
       gain.gain.exponentialRampToValueAtTime(0.045, maintenant + 0.45);
       gain.gain.exponentialRampToValueAtTime(0.0001, maintenant + 1.6);
       osc.connect(gain);
-      gain.connect(master);
+      // Panoramique léger : chaque note se place à gauche ou à droite du bourdon.
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = Math.random() * 0.8 - 0.4;
+      gain.connect(pan);
+      pan.connect(master);
       if (delaySend) gain.connect(delaySend);
       osc.start(maintenant);
       osc.stop(maintenant + 1.7);

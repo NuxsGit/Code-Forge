@@ -182,7 +182,7 @@ Les tableaux du simulateur de tri sont générés par un **LCG déterministe** (
 
 - **Progression** (`code-forge-progress`) : XP, chapitres lus, exercices validés, date de dernière visite. L'XP n'est jamais attribuée deux fois pour la même action.
 - **Réglages** (`code-forge-settings`) : thème et volume sont restaurés au chargement. **L'ambiance sonore démarre toujours coupée**, conformément aux politiques d'autoplay des navigateurs : c'est un clic explicite sur `SON : OFF` qui instancie l'`AudioContext`.
-- **Rangs** : Lecteur Apprenti (0), Typographe Junior (250), Rédacteur Technique (750), Maître d'Atelier (1500), Architecte Émérite (2500 XP).
+- **Rangs** : Lecteur Apprenti (0), Typographe Junior (250), Rédacteur Technique (500), Maître d'Atelier (750), Architecte Émérite (1000 XP). Le Tome I rapporte jusqu'à 1400 XP : les quatre estampilles (4 × 250) et les quatre exercices validés (4 × 100).
 - **Accessibilité** : contrastes conformes sur les deux thèmes, navigation clavier, `aria-live` sur les retours du banc d'essai, animations neutralisées lorsque `prefers-reduced-motion: reduce` est actif, aucune information portée par la seule couleur.
 
 ## 10. Choix techniques notables

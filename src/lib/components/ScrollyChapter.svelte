@@ -45,16 +45,15 @@
         });
       });
 
-      // Remplissage de la règle graduée au scroll (scrub 0.4).
-      const remplissage = conteneur?.querySelector('.ruler-fill') as HTMLElement | null;
-      if (remplissage && !reduit) {
+      // Remplissage de la règle graduée SVG au scroll (scrub 0.4).
+      const encre = conteneur?.querySelector('.ruler-ink') as SVGLineElement | null;
+      if (encre && !reduit) {
         gsap.fromTo(
-          remplissage,
-          { scaleY: 0 },
+          encre,
+          { strokeDashoffset: 1000 },
           {
-            scaleY: 1,
+            strokeDashoffset: 0,
             ease: 'none',
-            transformOrigin: 'top',
             scrollTrigger: {
               trigger: conteneur,
               start: 'top 70%',
@@ -63,8 +62,8 @@
             }
           }
         );
-      } else if (remplissage) {
-        remplissage.style.transform = 'scaleY(1)';
+      } else if (encre) {
+        encre.style.strokeDashoffset = '0';
       }
 
       // Illumination des repères § I … § IV.
@@ -89,13 +88,30 @@
 <section class="scrolly" bind:this={conteneur} aria-label="Scrollytelling du chapitre">
   <div class="narrative">
     <div class="ruler" aria-hidden="true">
-      <div class="ruler-fill"></div>
+      <svg class="ruler-svg" viewBox="0 0 12 1000" preserveAspectRatio="none" focusable="false">
+        <line class="ruler-rail" x1="1" y1="0" x2="1" y2="1000" vector-effect="non-scaling-stroke" />
+        {#each Array.from({ length: 51 }, (_valeur, i) => i) as graduation}
+          <line
+            class="ruler-tick"
+            x1="1"
+            y1={graduation * 20}
+            x2={graduation % 5 === 0 ? 9 : 4}
+            y2={graduation * 20}
+            vector-effect="non-scaling-stroke"
+          />
+        {/each}
+        <line
+          class="ruler-ink"
+          x1="1"
+          y1="0"
+          x2="1"
+          y2="1000"
+          pathLength="1000"
+          vector-effect="non-scaling-stroke"
+        />
+      </svg>
       {#each chapter.sections as section, i}
-        <span
-          class="ruler-marker"
-          data-section={section.id}
-          style="top: {12 + i * 22}%"
-        >
+        <span class="ruler-marker" data-section={section.id} style="top: {12 + i * 22}%">
           {section.numero}
         </span>
       {/each}

@@ -781,22 +781,29 @@ button {
 /* Règle graduée verticale */
 .ruler {
   position: absolute;
-  left: -1.25rem;
+  left: -1.5rem;
   top: 0;
   bottom: 0;
-  width: 1px;
-  background: var(--rule-color);
+  width: 12px;
 }
 
-.ruler-fill {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 2px;
+.ruler-svg {
+  width: 12px;
   height: 100%;
-  background: var(--accent-crimson);
-  transform-origin: top;
-  transform: scaleY(0);
+  overflow: visible;
+}
+
+.ruler-rail,
+.ruler-tick {
+  stroke: var(--rule-color);
+  stroke-width: 1;
+}
+
+.ruler-ink {
+  stroke: var(--accent-crimson);
+  stroke-width: 2;
+  stroke-dasharray: 1000;
+  stroke-dashoffset: 1000;
 }
 
 .ruler-marker {

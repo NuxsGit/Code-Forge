@@ -117,9 +117,9 @@ export function calculerRangLocal(xp: number): ResultatRang {
   const paliers: Array<[number, string]> = [
     [0, 'Lecteur Apprenti'],
     [250, 'Typographe Junior'],
-    [750, 'Rédacteur Technique'],
-    [1500, "Maître d'Atelier"],
-    [2500, 'Architecte Émérite']
+    [500, 'Rédacteur Technique'],
+    [750, "Maître d'Atelier"],
+    [1000, 'Architecte Émérite']
   ];
   let idx = 0;
   paliers.forEach(([seuil], i) => {

@@ -50,6 +50,14 @@
   });
 </script>
 
+<svelte:head>
+  <title>F. Forge — Le Guide du Programmeur</title>
+  <meta
+    name="description"
+    content="Publication interactive pour les programmeurs : architecture mémoire, logique, structures et algorithmes, expliqués par la visualisation et un moteur Rust WebAssembly."
+  />
+</svelte:head>
+
 <div class="page-shell" bind:this={conteneur}>
   <hr class="rule-h" />
   <div class="home-grid">

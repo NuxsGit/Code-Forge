@@ -843,9 +843,9 @@ pub fn calculer_rang_scribe(xp: u32) -> String {
     let paliers: [(u32, &str); 5] = [
         (0, "Lecteur Apprenti"),
         (250, "Typographe Junior"),
-        (750, "Rédacteur Technique"),
-        (1500, "Maître d'Atelier"),
-        (2500, "Architecte Émérite"),
+        (500, "Rédacteur Technique"),
+        (750, "Maître d'Atelier"),
+        (1000, "Architecte Émérite"),
     ];
     let mut idx = 0usize;
     for (i, (seuil, _)) in paliers.iter().enumerate() {
