@@ -7,7 +7,8 @@ name: CI & Déploiement GitHub Pages
 #
 # Le cache Cargo évite de recompiler les dépendances à chaque passage, `wasm-pack`
 # est installé depuis un binaire précompilé, et les exécutions redondantes d'une
-# même branche sont annulées.
+# même branche sont annulées. Toutes les actions sont épinglées sur une version
+# exécutée par Node 24 : plus d'avertissement de dépréciation.
 
 on:
   push:
@@ -34,7 +35,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Récupération du dépôt
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Toolchain Rust et cible WebAssembly
         uses: dtolnay/rust-toolchain@stable
@@ -59,7 +60,7 @@ jobs:
         run: wasm-pack build rust-engine --target web --out-dir ../static/wasm --release
 
       - name: Téléversement du module WebAssembly
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: moteur-wasm
           path: static/wasm
@@ -73,16 +74,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Récupération du dépôt
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Installation de Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
       - name: Récupération du module WebAssembly
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: moteur-wasm
           path: static/wasm
@@ -107,7 +108,7 @@ jobs:
       # main dans Settings → Pages → Source : « GitHub Actions ».
       - name: Configuration de GitHub Pages
         id: pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
         with:
           token: ${{ secrets.PAGES_TOKEN || github.token }}
           enablement: ${{ secrets.PAGES_TOKEN != '' }}
@@ -140,4 +141,4 @@ jobs:
     steps:
       - name: Déploiement
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
