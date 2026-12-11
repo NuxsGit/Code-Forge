@@ -9,7 +9,7 @@
 export type Difficulte = 'Débutant' | 'Intermédiaire' | 'Avancé' | 'Expert' | 'Maîtrise';
 
 /** Identifiants des quatre ambiances du chansonnier de l'atelier. */
-export type PisteAudioId = 'scriptorium' | 'fete' | 'foret' | 'donjon';
+export type PisteAudioId = 'luth' | 'scriptorium' | 'fete' | 'foret' | 'donjon';
 
 /** Métadonnées d'une leçon, disponibles sans charger son contenu complet. */
 export interface LeconMeta {

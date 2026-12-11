@@ -2302,3 +2302,28 @@ button {
   letter-spacing: 0.06em;
   max-width: 60ch;
 }
+
+/* --------------------------------------------------------------------------
+   Luth génératif : cartouche du tirage dans le chansonnier
+   -------------------------------------------------------------------------- */
+
+.player-tirage {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-top: 0.75rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--rule-color);
+  border-left: 2px solid var(--accent-crimson);
+  background: var(--bg-paper-elevated);
+}
+
+.player-tirage .meta-mono {
+  font-size: 0.66rem;
+  letter-spacing: 0.12em;
+  color: var(--ink-secondary);
+}
+
+.player-tirage .meta-mono:last-child {
+  color: var(--ink-muted);
+}

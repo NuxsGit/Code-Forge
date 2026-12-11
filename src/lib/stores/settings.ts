@@ -15,7 +15,7 @@ export interface SettingsState {
 
 const CLE = 'code-forge-settings';
 
-const PISTES_VALIDES: PisteAudioId[] = ['scriptorium', 'fete', 'foret', 'donjon'];
+const PISTES_VALIDES: PisteAudioId[] = ['luth', 'scriptorium', 'fete', 'foret', 'donjon'];
 
 const DEFAUT: SettingsState = {
   theme: 'paper',

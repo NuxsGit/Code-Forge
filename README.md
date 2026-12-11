@@ -86,6 +86,9 @@ code-forge/
 │   │   │   ├── curriculum.ts          # index maître : 10 tomes × 10 leçons, recherche
 │   │   │   ├── lecons.ts              # chargement paresseux des tomes publiés
 │   │   │   └── tomes/tome-01.ts … tome-10.ts   # le contenu, tome par tome
+│   │   ├── audio/
+│   │   │   ├── compositeur.ts         # génération stochastique du thème (pur, testable)
+│   │   │   └── luth.ts                # corde pincée Karplus-Strong, cordes doubles
 │   │   ├── stores/progress.ts         # XP, leçons lues, exercices validés
 │   │   ├── stores/settings.ts         # thème, audio (OFF), volume, piste
 │   │   ├── utils/statut.ts            # statut éditorial d'une leçon
@@ -144,6 +147,7 @@ npm run dev      # serveur de développement Vite
 npm run build    # build statique complet (adapter-static → ./build)
 npm run preview  # prévisualisation du build
 npm run check    # svelte-kit sync + svelte-check (TypeScript strict)
+npm test         # compositeur et synthèse du luth (node:test, sans navigateur)
 ```
 
 Contrôle rapide du contenu après une modification des tomes :
@@ -238,9 +242,10 @@ Un exercice validé rapporte son XP plein. Un exercice incomplet rapporte `réus
 - **Progression** (`code-forge-progress`) : XP, leçons lues, exercices validés, tampons, date de dernière visite. L'XP n'est jamais attribuée deux fois pour la même action.
 - **Rangs** : Lecteur Apprenti (0), Typographe Junior (250), Rédacteur Technique (500), Maître d'Atelier (750), Architecte Émérite (1000 XP). Les tomes I et II rapportent à eux deux 2 860 XP : les rangs montent vite au début, puis la pente se mesure à l'effort.
 - **Réglages** (`code-forge-settings`) : thème, volume et piste sont restaurés au chargement. **L'ambiance sonore démarre toujours coupée**, conformément aux politiques d'autoplay : c'est un clic explicite sur `SON : OFF` qui instancie l'`AudioContext`.
-- **Quatre ambiances, toutes synthétisées** — aucun fichier audio dans le dépôt :
+- **Cinq ambiances, toutes synthétisées** — aucun fichier audio dans le dépôt :
   | Piste | Caractère | Matière sonore |
   | --- | --- | --- |
+  | `LUTH DE FORGE` | improvisé | corde pincée Karplus-Strong, compositeur stochastique, thème retiré au sort |
   | `SCRIPTORIUM` | contemplatif | luth dorien, quinte Ré2 `73.42 Hz` / La2 `110 Hz`, bruit brun de papier |
   | `FÊTE AU CHÂTEAU` | festif, 6/8 | tabor, tambourin, vielle en pédale, mélodie dorienne à danser |
   | `FORÊT DE FANTASIE` | fantasy | nappe de cuivres doux, harpe en arpèges, cloches cristallines, vent |
@@ -254,6 +259,7 @@ Un exercice validé rapporte son XP plein. Un exercice incomplet rapporte `réus
 - **Aucune dépendance à un état serveur** : les stores Svelte sont initialisés depuis `localStorage` uniquement lorsque `browser` est vrai, ce qui évite toute divergence d'hydratation.
 - **Moteur déclaratif** : ajouter une leçon ne demande aucune ligne de Rust ; seules les règles de l'exercice changent. Le miroir JavaScript implémente exactement le même contrat, ce qui permet de tester la pédagogie sans chaîne de compilation Rust.
 - **Audio procédural** : un séquenceur à pas, des oscillateurs accordés en quintes (Ré2 `73.42 Hz`), un filtre passe-bas, une gamme dorienne jouée en marche aléatoire douce, du bruit brun en bande passante — un graphe Web Audio de quelques nœuds, coupé par défaut.
+- **Luth génératif** : le module `audio/luth.ts` fabrique chaque corde échantillon par échantillon (Karplus-Strong : excitation de bruit filtré, peigne de position du plectre, ligne à retard amortie, accord exact par rééchantillonnage — mesuré à moins d'un centième de demi-ton), puis la joue en cordes doubles désaccordées de trois cents. Le module `audio/compositeur.ts` écrit la musique : mode tiré au sort, chaîne de Markov sur les degrés, contour de phrase, cadence obligée sur la tonique, mordants, basses de bourdon et percussions. Une graine suffit à rejouer un thème à l'identique — c'est ce qui rend l'ensemble testable hors navigateur.
 - **Aucun fichier binaire dans le dépôt** : polices via Google Fonts, favicon SVG inline, WASM reconstruit en CI.
 
 ## 11. État du projet
@@ -262,6 +268,7 @@ Un exercice validé rapporte son XP plein. Un exercice incomplet rapporte `réus
 | --- | --- | --- |
 | Phase 1 | direction artistique, moteur, quatre chapitres pilotes, CI Pages | livrée |
 | Phase 2 — Étape 1 | architecture du curriculum, moteur déclaratif, **tomes I et II (20 leçons)** | livrée |
+| Phase 2 — Étape 1 bis | **luth génératif** (Karplus-Strong + compositeur stochastique), CI en trois jobs, 25 tests automatisés | livrée |
 | Phase 2 — Étape 2 | tomes III à VI (leçons 21–60) | à venir |
 | Phase 2 — Étape 3 | tomes VII à X (leçons 61–100) et chef-d'œuvre final | à venir |
 
